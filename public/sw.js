@@ -1,6 +1,6 @@
 // Offline support: the whole planner runs in the browser, so caching these files is enough for
 // the installed app to work without a connection. Bump VERSION whenever a file below changes.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `holidayscanner-${VERSION}`;
 const FILES = [
   './',
@@ -15,6 +15,11 @@ const FILES = [
   './src/engine.js',
   './src/data/destinations.js',
   './src/data/world.js',
+  './src/data/place.js',
+  './src/data/europe.js',
+  './src/data/india.js',
+  './src/data/americas.js',
+  './src/data/more.js',
   './src/data/origins.js',
 ];
 

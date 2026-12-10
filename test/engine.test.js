@@ -10,6 +10,7 @@ const base = {
   dates: { mode: 'exact', start: '2027-06-08', end: '2027-06-15' },
   landscapes: [],
   interests: [],
+  limit: 100, // tests look up specific places, so do not cut the list short
 };
 
 test('exact dates give nights and days', () => {
@@ -100,17 +101,34 @@ test('visited countries are never suggested', () => {
 test('region filter keeps only that part of the world', () => {
   const { results } = search({ ...base, regions: ['southAmerica', 'oceania'], dates: { mode: 'flexible', month: 1, days: 16 } }, TODAY);
   assert.ok(results.length >= 8);
-  assert.ok(results.every((r) => ['Brazil', 'Peru', 'Argentina', 'Chile / Argentina', 'Colombia', 'Ecuador', 'Australia', 'New Zealand', 'Fiji', 'French Polynesia', 'United States'].includes(r.country)));
+  assert.ok(results.every((r) => ['southAmerica', 'oceania'].includes(r.region)));
 });
 
 test('the catalogue covers every continent and ids are unique', async () => {
-  const { DESTINATIONS, REGIONS } = await import('../src/data/destinations.js');
+  const { DESTINATIONS, REGIONS, LANDSCAPES } = await import('../src/data/destinations.js');
   const ids = DESTINATIONS.map((d) => d.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const r of REGIONS) assert.ok(DESTINATIONS.filter((d) => d.region === r.id).length >= 2, r.id);
+  const landscapes = new Set(LANDSCAPES.map((l) => l.id));
+  const regions = new Set(REGIONS.map((r) => r.id));
+  const kinds = new Set(['sightseeing', 'culture', 'relaxing', 'adventure']);
+  const month = (m) => Number.isInteger(m) && m >= 1 && m <= 12;
   for (const d of DESTINATIONS) {
-    assert.ok(d.best.length && d.excursions.length && d.costs.hotel > 0, d.id);
-    assert.ok(Math.abs(d.lat) <= 90 && Math.abs(d.lon) <= 180, d.id);
+    const at = `${d.id}:`;
+    assert.ok(d.city && d.country && d.summary, `${at} names`);
+    assert.match(d.airport, /^[A-Z]{3}$/, `${at} airport`);
+    assert.ok(Math.abs(d.lat) <= 90 && Math.abs(d.lon) <= 180, `${at} coordinates`);
+    assert.ok(regions.has(d.region), `${at} region ${d.region}`);
+    assert.ok(d.landscapes.length && d.landscapes.every((l) => landscapes.has(l)), `${at} landscapes`);
+    assert.ok(Object.values(d.interests).every((v) => Number.isInteger(v) && v >= 0 && v <= 3), `${at} interests`);
+    assert.ok(d.best.length && d.best.every(month) && d.ok.every(month), `${at} months`);
+    assert.ok(!d.best.some((m) => d.ok.includes(m)), `${at} best/ok overlap`);
+    assert.ok(d.festivals.every((f) => f.name && f.months.length && f.months.every(month)), `${at} festivals`);
+    assert.ok(d.costs.hotel > 0 && d.costs.food > 0 && d.costs.transport >= 0, `${at} costs`);
+    assert.ok(d.excursions.length >= 2, `${at} excursions`);
+    for (const x of d.excursions) {
+      assert.ok(kinds.has(x.kind) && x.price >= 0 && x.hours > 0 && (!x.months || x.months.every(month)), `${at} excursion ${x.name}`);
+    }
   }
 });
 

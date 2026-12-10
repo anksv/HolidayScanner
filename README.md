@@ -87,7 +87,12 @@ scripts/build.js          builds the static site into dist/ for GitHub Pages
 .github/workflows/        GitHub Pages deployment
 src/engine.js             ranking and budget calculation (pure functions, runs in the browser)
 src/data/destinations.js  hand-written core destinations, regions, interests, landscapes
-src/data/world.js         the rest of the world, in a compact form
+src/data/place.js         the compact entry format (place()) used by the files below
+src/data/world.js         world highlights
+src/data/europe.js        more of Europe and the Mediterranean islands (Cyprus, Sicily, Ibiza, ...)
+src/data/india.js         India, north to south and east to west
+src/data/americas.js      USA, Canada, Mexico, Central America, Caribbean, South America
+src/data/more.js          more of Asia, Africa, the Middle East and Oceania
 src/data/origins.js       home cities you can travel from
 public/                   the web page (plain HTML, CSS and JavaScript)
 public/manifest.webmanifest, public/sw.js, public/icons/   installable app + offline support
@@ -117,8 +122,9 @@ up the new version.
 
 ## Adding a destination
 
-Add an entry to `src/data/world.js` with `place({ ... })`; the header of that file explains each
-field. `npm test` checks that ids are unique and every entry has months, costs and excursions.
+Add an entry to the matching file in `src/data/` with `place({ ... })`; the header of
+`src/data/place.js` explains each field. `npm test` checks every entry: unique id, airport code, coordinates, region, landscapes, months,
+festivals, costs and excursions.
 
 ## Next steps
 

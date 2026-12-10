@@ -11,6 +11,10 @@
 // island: true means no overland rail connection from mainland Europe.
 
 import { WORLD } from './world.js';
+import { INDIA } from './india.js';
+import { AMERICAS } from './americas.js';
+import { EUROPE_MORE } from './europe.js';
+import { MORE } from './more.js';
 
 const M = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
 const { JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC } = M;
@@ -700,7 +704,7 @@ const CORE = [
   },
 ];
 
-export const DESTINATIONS = [...CORE, ...WORLD];
+export const DESTINATIONS = [...CORE, ...WORLD, ...EUROPE_MORE, ...INDIA, ...AMERICAS, ...MORE];
 
 export const REGIONS = [
   { id: 'europe', label: 'Europe' },
