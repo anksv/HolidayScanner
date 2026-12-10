@@ -613,6 +613,36 @@ body {
   padding: 2px 8px;
 }
 
+/* ---------- origin ---------- */
+.origin-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.origin-row select {
+  flex: 1 1 200px;
+}
+.locate-btn {
+  flex: 0 0 auto;
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 0 14px;
+  min-height: 46px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.locate-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.origin-hint {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
 /* ---------- sticky action bar ---------- */
 .actionbar {
   position: fixed;

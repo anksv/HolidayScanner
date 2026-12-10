@@ -1,8 +1,8 @@
 // HolidayScanner front end. The planning engine runs right here in the browser, so the same files
 // work from the local dev server, from GitHub Pages and offline as an installed app.
-import { search, STYLES } from './src/engine.js';
+import { search, resolveOrigin, STYLES } from './src/engine.js';
 import { DESTINATIONS, INTERESTS, LANDSCAPES, REGIONS } from './src/data/destinations.js';
-import { ORIGINS } from './src/data/origins.js';
+import { ORIGINS, originForTimeZone } from './src/data/origins.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -28,7 +28,7 @@ const THEME_KEY = 'holidayscanner.theme';
 const PAGE = 10;
 const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
 
-const state = { adults: 2, childAges: [], visited: [], data: null, shown: PAGE, sort: 'match', withinBudget: false };
+const state = { adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
 const eur = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const fmtDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
@@ -59,7 +59,11 @@ function init() {
     .map((s) => `<li>${s}</li>`)
     .join('');
 
-  $('#origin').innerHTML = ORIGINS.map((o) => `<option value="${o.id}">${esc(o.city)}, ${esc(o.country)}</option>`).join('');
+  $('#origin').innerHTML = [...ORIGINS]
+    .sort((a, b) => a.country.localeCompare(b.country) || a.city.localeCompare(b.city))
+    .map((o) => `<option value="${o.id}">${esc(o.city)}, ${esc(o.country)}</option>`)
+    .join('');
+  guessOriginFromTimeZone();
   $('#months').innerHTML = MONTHS.map((m, i) => `<label><input type="radio" name="month" value="${i + 1}" /> ${m.slice(0, 3)}</label>`).join('');
   $('#knownPlaces').innerHTML = [...new Set(DESTINATIONS.flatMap((d) => [d.city, ...d.country.split(' / ')]))]
     .sort()
@@ -104,7 +108,12 @@ function bind() {
     $('#end').min = addDays($('#start').value, 1);
     syncDates();
   });
-  $('#origin').addEventListener('change', updateSummary);
+  $('#origin').addEventListener('change', () => {
+    if ($('#origin').value !== 'HERE') $('#originHint').textContent = 'Flights and trains are priced from here.';
+    else showLocationHint();
+    updateSummary();
+  });
+  $('#locateBtn').addEventListener('click', locate);
 
   $$('[data-step]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -200,14 +209,16 @@ function syncDates() {
 function updateSummary() {
   const kids = state.childAges.length;
   const who = `${state.adults} adult${state.adults > 1 ? 's' : ''}${kids ? `, ${kids} child${kids > 1 ? 'ren' : ''}` : ''}`;
-  const origin = ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '';
+  const origin = $('#origin').value === 'HERE' ? 'your location' : (ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '');
   const days = tripDays();
   $('#summaryLine').textContent = `${days ? `${days} days · ` : ''}${who} · from ${origin}`;
 }
 
 function collect() {
+  const here = $('#origin').value === 'HERE' && state.location;
   return {
-    origin: $('#origin').value,
+    origin: here ? undefined : $('#origin').value,
+    location: here ? { lat: state.location.lat, lon: state.location.lon } : undefined,
     dates:
       dateMode() === 'exact'
         ? { mode: 'exact', start: $('#start').value, end: $('#end').value }
@@ -234,7 +245,11 @@ function restore() {
     return;
   }
   if (!req) return;
-  if (ORIGINS.some((o) => o.id === req.origin)) $('#origin').value = req.origin;
+  if (req.location) setLocation(req.location.lat, req.location.lon);
+  else if (ORIGINS.some((o) => o.id === req.origin)) {
+    $('#origin').value = req.origin;
+    $('#originHint').textContent = 'Flights and trains are priced from here.';
+  }
   state.adults = req.adults ?? state.adults;
   state.childAges = req.childAges ?? [];
   state.visited = req.visited ?? [];
@@ -257,6 +272,74 @@ function restore() {
   (req.landscapes ?? []).forEach((v) => set('landscape', v));
   (req.interests ?? []).forEach((v) => set('interest', v));
   if (req.maxBudgetPerPerson) $('#maxBudget').value = req.maxBudgetPerPerson;
+}
+
+// ---------- where the traveller is ----------
+// Everything about the trip cost starts from here: flight distance, train options and the way to
+// the airport. Coordinates stay on this device; nothing is sent anywhere.
+
+function guessOriginFromTimeZone() {
+  let tz = '';
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    /* very old browser */
+  }
+  const guess = originForTimeZone(tz) ?? ORIGINS[0];
+  $('#origin').value = guess.id;
+  $('#originHint').textContent = `Guessed from your time zone. Tap “Use my location” for the exact distance and price.`;
+}
+
+function setLocation(lat, lon) {
+  // About 1 km precision is plenty for pricing, and keeps less personal data around.
+  const loc = { lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 };
+  const origin = resolveOrigin({ location: loc });
+  state.location = { ...loc, hub: origin.city, country: origin.country, toHubKm: Math.round(origin.toHubKm) };
+  let opt = $('#origin option[value="HERE"]');
+  if (!opt) {
+    opt = document.createElement('option');
+    opt.value = 'HERE';
+    $('#origin').prepend(opt);
+  }
+  opt.textContent = `📍 My location (near ${origin.city}, ${origin.country})`;
+  $('#origin').value = 'HERE';
+  showLocationHint();
+  updateSummary();
+}
+
+function showLocationHint() {
+  const l = state.location;
+  if (!l) return;
+  $('#originHint').textContent =
+    l.toHubKm > 40
+      ? `Flights leave from ${l.hub}, about ${l.toHubKm} km away — the trip to the airport is included in the budget.`
+      : `Flights leave from ${l.hub}. Your location stays on this device.`;
+}
+
+function locate() {
+  if (!('geolocation' in navigator)) {
+    $('#originHint').textContent = 'This browser cannot share a location. Pick your city from the list.';
+    return;
+  }
+  const btn = $('#locateBtn');
+  btn.disabled = true;
+  btn.textContent = '📍 Locating…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      setLocation(pos.coords.latitude, pos.coords.longitude);
+      btn.disabled = false;
+      btn.textContent = '📍 Update location';
+    },
+    (err) => {
+      btn.disabled = false;
+      btn.textContent = '📍 Use my location';
+      $('#originHint').textContent =
+        err.code === err.PERMISSION_DENIED
+          ? 'Location access was declined. Pick your city from the list, or allow location in your browser settings.'
+          : 'Could not get your location right now. Pick your city from the list.';
+    },
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60 * 1000 },
+  );
 }
 
 // ---------- search ----------
@@ -319,7 +402,7 @@ function renderResults() {
     <div class="results-head">
       <div>
         <h2>${list.length ? `Top picks for you` : 'No matches'}</h2>
-        <p>From ${esc(trip.origin)} · ${when} · ${trip.adults} adult${trip.adults > 1 ? 's' : ''}${kids}${skipped}</p>
+        <p>From ${trip.toHubKm > 40 ? `your location · flights via ${esc(trip.departureHub)} (${trip.toHubKm} km)` : esc(trip.departureHub)} · ${when} · ${trip.adults} adult${trip.adults > 1 ? 's' : ''}${kids}${skipped}</p>
       </div>
       <div class="toolbar">
         <select id="sortBy" aria-label="Sort results">

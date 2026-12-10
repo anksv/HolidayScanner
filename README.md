@@ -37,9 +37,14 @@ npm run preview  # serves dist/ on http://localhost:4322
 
 ## What it does
 
-1. **When and who.** Exact dates or a flexible month plus a number of days; adults; children with
-   their ages; where you travel from.
-2. **What you like.**
+1. **Where you are now.** Every travel cost starts from here. The home city is guessed from the
+   device's time zone (no permission needed); **📍 Use my location** uses the phone's or browser's
+   location instead. Flights then leave from the nearest hub, and the trip to that airport (train,
+   bus or car) is added to the price and the journey time. Coordinates are rounded to about 1 km
+   and never leave the device.
+2. **When and who.** Exact dates or a flexible month plus a number of days; adults; children with
+   their ages.
+3. **What you like.**
    - Places you have already visited (cities or countries). These are **never suggested**. You can
      also choose to see places *like* them or something *different*.
    - Where in the world (Europe, Asia, Middle East, Africa, the Americas, Australia & Pacific).
@@ -48,7 +53,7 @@ npm run preview  # serves dist/ on http://localhost:4322
      relaxing, adventure.
    - Travel style (budget, comfort, luxury), flight or train, and an optional maximum budget per
      person.
-3. **Results**, ranked by how well each destination matches, each with:
+4. **Results**, ranked by how well each destination matches, each with:
    - whether your month is the best, a fine or an off-season time to go, and the best months;
    - festivals happening while you are there;
    - the whole-trip cost, average per person, per adult and for the children;

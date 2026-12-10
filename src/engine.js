@@ -140,27 +140,42 @@ function expandTravellers(adults, childAges) {
   return list;
 }
 
-function transportOptions(origin, dest, km, ctx) {
+// Getting from where the traveller is to the departure airport and back, when that is not just a
+// city transfer: train, bus or car, priced per paying traveller.
+export function groundLeg(km) {
+  if (km <= 40) return null;
+  return { km: Math.round(km), hours: Math.round((km / 80 + 0.5) * 10) / 10, adultFare: 2 * (10 + 0.12 * km) };
+}
+
+function transportOptions(origin, dest, ctx) {
   const options = [];
   const style = STYLES[ctx.style];
   const seasonal = ctx.demand * ctx.leadTime * ctx.weekendFactor;
+  // Flights leave from the departure hub; trains leave from wherever the traveller actually is.
+  const km = distanceKm(origin, dest);
+  const fromHereKm = distanceKm(origin.here ?? origin, dest);
   const domestic = origin.country === dest.country ? 0.6 : 1;
   const fare = baseFlightFare(km) * domestic * style.flight * seasonal;
   const transfers = 25; // airport transfers at both ends, per paying traveller
+  const ground = groundLeg(origin.toHubKm ?? 0);
   const perTraveller = ctx.travellers.map((t) => {
     const f = TRAVELLER_FACTORS[t.kind].flight;
-    return f === 0 ? 0 : fare * f + (t.kind === 'infant' ? 0 : transfers);
+    if (f === 0) return 0;
+    const toHub = ground ? ground.adultFare * TRAVELLER_FACTORS[t.kind].train : 0;
+    return fare * f + (t.kind === 'infant' ? 0 : transfers) + toHub;
   });
+  const stops = km > 6500 ? 'Usually one stop' : 'Direct or one short stop';
   options.push({
     mode: 'flight',
-    hours: Math.round(flightHours(km) * 10) / 10,
+    hours: Math.round((flightHours(km) + (ground?.hours ?? 0)) * 10) / 10,
     adultFare: round(fare),
     perTraveller,
     total: perTraveller.reduce((a, b) => a + b, 0),
-    note: km > 6500 ? 'Usually one stop' : 'Direct or one short stop',
+    from: origin.city,
+    note: ground ? `${stops}, from ${origin.city} (incl. ~${ground.hours} h, ${ground.km} km to the airport)` : `${stops}, from ${origin.city}`,
   });
 
-  const railKm = km * 1.25; // rail lines are not straight
+  const railKm = fromHereKm * 1.25; // rail lines are not straight
   const trainHours = railKm / 110 + 0.5;
   if (origin.europe && dest.region === 'europe' && !dest.island && trainHours <= 14) {
     const trainFare = 2 * (20 + 0.09 * railKm) * (0.85 + 0.15 * ctx.demand) * (ctx.style === 'luxury' ? 1.6 : 1);
@@ -302,9 +317,29 @@ function links(origin, dest, ctx, stay) {
   return { flights: flights.toString(), hotels: booking.toString(), tours: tours.toString(), train: train.toString() };
 }
 
-function validate(req) {
+// Where the trip starts. Either a home city from ORIGINS, or the traveller's own coordinates, in
+// which case flights leave from the nearest hub and the trip to it is priced in.
+export function resolveOrigin(req) {
+  const loc = req.location;
+  if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lon))) {
+    const here = { lat: Number(loc.lat), lon: Number(loc.lon) };
+    if (Math.abs(here.lat) > 90 || Math.abs(here.lon) > 180) throw new InputError('That location is not valid.');
+    let hub = ORIGINS[0];
+    let best = Infinity;
+    for (const o of ORIGINS) {
+      const d = distanceKm(here, o);
+      if (d < best) [hub, best] = [o, d];
+    }
+    // Rail to Europe only makes sense if the traveller is near a rail-connected hub.
+    return { ...hub, id: 'HERE', here, toHubKm: best, europe: hub.europe && best < 400, label: best <= 40 ? hub.city : `your location (near ${hub.city})` };
+  }
   const origin = ORIGINS.find((o) => o.id === req.origin);
   if (!origin) throw new InputError('Pick where you are travelling from.');
+  return { ...origin, label: origin.city };
+}
+
+function validate(req) {
+  const origin = resolveOrigin(req);
   const adults = Number(req.adults);
   if (!Number.isInteger(adults) || adults < 1 || adults > 9) throw new InputError('Between 1 and 9 adults can travel.');
   const childAges = (req.childAges ?? []).map(Number);
@@ -344,7 +379,7 @@ export function search(req, today = new Date()) {
   const results = [];
   let skippedVisited = 0;
   for (const dest of DESTINATIONS) {
-    const km = distanceKm(input.origin, dest);
+    const km = distanceKm(input.origin.here ?? input.origin, dest);
     if (km < 150) continue; // that is home, not a holiday
     if (input.regions.length && !input.regions.includes(dest.region)) continue;
     // Never suggest a city or a country the traveller has already been to.
@@ -366,7 +401,7 @@ export function search(req, today = new Date()) {
       weekendFactor: [0, 5, 6].includes(trip.start.getUTCDay()) ? 1.06 : 1,
     };
 
-    const options = transportOptions(input.origin, dest, km, ctx);
+    const options = transportOptions(input.origin, dest, ctx);
     const transport = chooseTransport(options, input.transport);
     const stay = accommodation(dest, ctx);
     const style = STYLES[input.style];
@@ -499,7 +534,9 @@ export function search(req, today = new Date()) {
       days: trip.days,
       month: trip.month,
       flexible: trip.flexible,
-      origin: input.origin.city,
+      origin: input.origin.label,
+      departureHub: input.origin.city,
+      toHubKm: input.origin.toHubKm ? round(input.origin.toHubKm) : 0,
       adults: input.adults,
       children: input.childAges.length,
       style: input.style,

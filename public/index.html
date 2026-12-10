@@ -61,10 +61,14 @@
             </div>
           </header>
 
-          <label class="field">
-            <span class="label">Travelling from</span>
-            <select id="origin" required></select>
-          </label>
+          <div class="field">
+            <label class="label" for="origin">Where are you now?</label>
+            <div class="origin-row">
+              <select id="origin" required></select>
+              <button type="button" class="locate-btn" id="locateBtn">📍 Use my location</button>
+            </div>
+            <p class="hint origin-hint" id="originHint"></p>
+          </div>
 
           <div class="field">
             <span class="label">Dates</span>

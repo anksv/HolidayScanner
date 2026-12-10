@@ -113,3 +113,32 @@ test('the catalogue covers every continent and ids are unique', async () => {
     assert.ok(Math.abs(d.lat) <= 90 && Math.abs(d.lon) <= 180, d.id);
   }
 });
+
+test('an exact location plans from the nearest hub and prices the way there', async () => {
+  const { resolveOrigin } = await import('../src/engine.js');
+  // Potsdam is next to Berlin: no extra leg.
+  const potsdam = resolveOrigin({ location: { lat: 52.39, lon: 13.06 } });
+  assert.equal(potsdam.city, 'Berlin');
+  // Leipzig is ~150 km from Berlin and further from the other hubs.
+  const leipzig = resolveOrigin({ location: { lat: 51.34, lon: 12.37 } });
+  assert.ok(leipzig.toHubKm > 40);
+  const fromBerlin = search({ ...base, landscapes: ['beach'] }, TODAY).results.find((r) => r.id === 'algarve');
+  const fromLeipzig = search({ ...base, origin: undefined, location: { lat: 51.34, lon: 12.37 }, landscapes: ['beach'] }, TODAY).results.find((r) => r.id === 'algarve');
+  const flight = (r) => r.transport.options.find((o) => o.mode === 'flight');
+  assert.ok(flight(fromLeipzig).total > flight(fromBerlin).total);
+  assert.match(flight(fromLeipzig).note, /to the airport/);
+});
+
+test('travelling from India prices Asia cheaper than from Europe', () => {
+  const req = { ...base, regions: ['asia'], landscapes: ['beach'] };
+  const fromDelhi = search({ ...req, origin: 'DEL' }, TODAY).results.find((r) => r.id === 'maldives');
+  const fromBerlin = search({ ...req, origin: 'BER' }, TODAY).results.find((r) => r.id === 'maldives');
+  assert.ok(fromDelhi.breakdown.transport < fromBerlin.breakdown.transport);
+});
+
+test('a time zone suggests a home city', async () => {
+  const { originForTimeZone } = await import('../src/data/origins.js');
+  assert.equal(originForTimeZone('Europe/Berlin').city, 'Berlin');
+  assert.equal(originForTimeZone('Asia/Kolkata').country, 'India');
+  assert.equal(originForTimeZone('Mars/Olympus'), null);
+});
