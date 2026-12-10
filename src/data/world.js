@@ -7,32 +7,7 @@
 //   ex: [name, price per adult, kind, hours, months-available?]
 //   fest: [name, months, note]
 
-const INTEREST_KEYS = ['museums', 'nightlife', 'monuments', 'famous', 'hiddenGems', 'food', 'shopping', 'relaxing', 'adventure'];
-
-function place(p) {
-  return {
-    id: p.id,
-    city: p.city,
-    country: p.country,
-    airport: p.ap,
-    lat: p.at[0],
-    lon: p.at[1],
-    region: p.r,
-    island: Boolean(p.island),
-    landscapes: p.l,
-    interests: Object.fromEntries(INTEREST_KEYS.map((k, n) => [k, p.i[n]])),
-    best: p.best,
-    ok: p.ok,
-    festivals: (p.fest ?? []).map(([name, months, note]) => ({ name, months, note })),
-    costs: { hotel: p.c[0], food: p.c[1], transport: p.c[2] },
-    excursions: p.ex.map(([name, price, kind, hours, months]) => ({ name, price, kind, hours, ...(months ? { months } : {}) })),
-    dealHints: p.tip ? [p.tip] : [],
-    summary: p.s,
-  };
-}
-
-const [JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const ALL = [JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC];
+import { place, JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC, ALL } from './place.js';
 
 export const WORLD = [
   // ---------------- Europe ----------------
