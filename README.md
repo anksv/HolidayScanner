@@ -10,6 +10,31 @@ npm start
 This opens <http://localhost:4321> in your browser. No dependencies to install, only Node.js 20 or
 newer.
 
+Everything runs in the browser, so the same page also works as a static site on **GitHub Pages**
+and as an **installable app on Android and iPhone** that keeps working offline.
+
+## Use it on your phone
+
+Once GitHub Pages is on (below), open <https://anksv.github.io/HolidayScanner/> on the phone:
+
+- **Android (Chrome):** tap **Install app** in the top bar, or menu ⋮ → *Install app*.
+- **iPhone / iPad (Safari):** tap **Share** → *Add to Home Screen*. The page shows this hint once.
+
+It then opens full screen from its own icon, and works without a connection.
+
+## GitHub Pages
+
+`.github/workflows/pages.yml` tests, builds and deploys the site on every push to `main`.
+One-time setup in the repository: **Settings → Pages → Build and deployment → Source: GitHub
+Actions**. The first push to `main` after that publishes <https://anksv.github.io/HolidayScanner/>.
+
+To try the exact build locally:
+
+```shell
+npm run build    # writes dist/
+npm run preview  # serves dist/ on http://localhost:4322
+```
+
 ## What it does
 
 1. **When and who.** Exact dates or a flexible month plus a number of days; adults; children with
@@ -52,16 +77,20 @@ The trip length drives the stay, food, local transport and extras, and how many 
 ## Project layout
 
 ```
-server.js                 zero-dependency HTTP server + JSON API, opens the browser
-src/engine.js             ranking and budget calculation (pure functions)
+server.js                 zero-dependency dev server (+ optional JSON API), opens the browser
+scripts/build.js          builds the static site into dist/ for GitHub Pages
+.github/workflows/        GitHub Pages deployment
+src/engine.js             ranking and budget calculation (pure functions, runs in the browser)
 src/data/destinations.js  hand-written core destinations, regions, interests, landscapes
 src/data/world.js         the rest of the world, in a compact form
 src/data/origins.js       home cities you can travel from
 public/                   the web page (plain HTML, CSS and JavaScript)
+public/manifest.webmanifest, public/sw.js, public/icons/   installable app + offline support
 test/engine.test.js       tests, run with `npm test`
 ```
 
-API:
+The page imports `src/engine.js` directly. The dev server also exposes the same engine as an API,
+for a future native app or live-price backend:
 
 - `GET /api/meta` lists origins, regions, interests, landscapes, styles and known places.
 - `POST /api/search` takes the form as JSON and returns the trip plus ranked results.
@@ -72,9 +101,14 @@ API:
 npm start            # run and open the browser
 npm run dev          # restart on file changes
 npm test             # run the tests
+npm run build        # static site for GitHub Pages in dist/
+npm run preview      # build, then serve dist/ on port 4322
 PORT=8080 npm start  # another port
 NO_OPEN=1 npm start  # do not open a browser
 ```
+
+When you change a file the installed app caches, bump `VERSION` in `public/sw.js` so phones pick
+up the new version.
 
 ## Adding a destination
 
@@ -85,6 +119,7 @@ field. `npm test` checks that ids are unique and every entry has months, costs a
 
 - **Live prices:** swap the estimated flight and hotel prices in `src/engine.js`
   (`transportOptions`, `accommodation`) for calls to a provider such as Amadeus, Skyscanner or
-  Booking.com, done in `server.js` so API keys stay on the server.
+  Booking.com. Those need API keys, which cannot live in a GitHub Pages site: put them behind a
+  small serverless function and call it from the page.
 - Currency selector and home-currency conversion.
 - Exact festival dates per year instead of months.

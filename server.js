@@ -5,7 +5,7 @@
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize, sep } from 'node:path';
+import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { search, InputError, STYLES } from './src/engine.js';
@@ -13,13 +13,17 @@ import { ORIGINS } from './src/data/origins.js';
 import { DESTINATIONS, INTERESTS, LANDSCAPES, REGIONS } from './src/data/destinations.js';
 
 const PORT = Number(process.env.PORT) || 4321;
-const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
+const SERVE_DIR = process.env.SERVE_DIR;
+const PUBLIC_DIR = fileURLToPath(new URL(SERVE_DIR ? `./${SERVE_DIR}/` : './public/', import.meta.url));
+const SRC_DIR = fileURLToPath(new URL('./src/', import.meta.url));
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
 };
 
 function sendJson(res, status, body) {
@@ -38,16 +42,19 @@ async function readBody(req, limit = 64 * 1024) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+// Serves public/ at the root and the browser-side engine from src/ under /src/, the same layout
+// the GitHub Pages build produces. SERVE_DIR=dist serves a finished build instead.
 async function serveStatic(req, res) {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  const file = normalize(join(PUBLIC_DIR, path === '/' ? 'index.html' : path));
-  if (!file.startsWith(PUBLIC_DIR.endsWith(sep) ? PUBLIC_DIR : PUBLIC_DIR + sep)) {
+  const [baseDir, rel] = !SERVE_DIR && path.startsWith('/src/') ? [SRC_DIR, path.slice(5)] : [PUBLIC_DIR, path === '/' ? 'index.html' : path];
+  const file = normalize(join(baseDir, rel));
+  if (!file.startsWith(baseDir)) {
     res.writeHead(403).end();
     return;
   }
   try {
     const body = await readFile(file);
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(body);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');

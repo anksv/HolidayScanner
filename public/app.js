@@ -1,4 +1,12 @@
-const $ = (sel) => document.querySelector(sel);
+// HolidayScanner front end. The planning engine runs right here in the browser, so the same files
+// work from the local dev server, from GitHub Pages and offline as an installed app.
+import { search, STYLES } from './src/engine.js';
+import { DESTINATIONS, INTERESTS, LANDSCAPES, REGIONS } from './src/data/destinations.js';
+import { ORIGINS } from './src/data/origins.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const PARTS = [
   { key: 'transport', label: 'Getting there', color: 'var(--c1)' },
@@ -8,65 +16,97 @@ const PARTS = [
   { key: 'excursions', label: 'Tours & excursions', color: 'var(--c4)' },
   { key: 'extras', label: 'Shopping & extras', color: 'var(--c5)' },
 ];
-const STORAGE_KEY = 'holidayscanner.form.v1';
+const ICONS = {
+  beach: '🏖️', mountains: '🏔️', city: '🏙️', island: '🏝️', lake: '🛶', countryside: '🌾', desert: '🏜️',
+  museums: '🏛️', nightlife: '🌃', monuments: '🏰', famous: '⭐', hiddenGems: '💎', food: '🍜', shopping: '🛍️', relaxing: '🧘', adventure: '🧗',
+  europe: '🌍', africa: '🦁', asia: '🌏', middleEast: '🕌', northAmerica: '🌎', southAmerica: '🦙', oceania: '🦘',
+  budget: '🎒', comfort: '🧳', luxury: '💎',
+  sightseeing: '📸', culture: '🎭',
+};
+const STORAGE_KEY = 'holidayscanner.form.v2';
+const THEME_KEY = 'holidayscanner.theme';
+const PAGE = 10;
+const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
 
-const state = { adults: 2, childAges: [], visited: [], results: null };
+const state = { adults: 2, childAges: [], visited: [], data: null, shown: PAGE, sort: 'match', withinBudget: false };
 const eur = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
-const fmtDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
-
 function addDays(iso, n) {
   const d = new Date(iso + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+function store(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    localStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable (private mode): fine */
+  }
+  return null;
+}
 
-// ---------- form setup ----------
+// ---------- setup ----------
 
-async function init() {
-  const meta = await fetch('/api/meta').then((r) => r.json());
-  $('#origin').innerHTML = meta.origins.map((o) => `<option value="${o.id}">${esc(o.city)}, ${esc(o.country)}</option>`).join('');
-  $('#month').innerHTML = MONTHS.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('');
-  $('#knownPlaces').innerHTML = meta.knownPlaces.map((p) => `<option value="${esc(p)}"></option>`).join('');
-  $('#regions').innerHTML = meta.regions.map((l) => chip('region', l.id, l.label)).join('');
-  $('#landscapes').innerHTML = meta.landscapes.map((l) => chip('landscape', l.id, l.label)).join('');
-  $('#interests').innerHTML = meta.interests.map((l) => chip('interest', l.id, l.label)).join('');
-  $('#styles').innerHTML = meta.styles
-    .map((s) => `<label title="${esc(s.stay)}"><input type="radio" name="style" value="${s.id}" ${s.id === 'comfort' ? 'checked' : ''}/> ${esc(s.label)}</label>`)
+function init() {
+  initTheme();
+  const countries = new Set(DESTINATIONS.flatMap((d) => d.country.split(' / ')));
+  $('#heroStats').innerHTML = [`🗺️ ${DESTINATIONS.length} destinations`, `🌐 ${countries.size} countries`, '👨‍👩‍👧 Priced for kids too', '🎉 Festivals & deals']
+    .map((s) => `<li>${s}</li>`)
+    .join('');
+
+  $('#origin').innerHTML = ORIGINS.map((o) => `<option value="${o.id}">${esc(o.city)}, ${esc(o.country)}</option>`).join('');
+  $('#months').innerHTML = MONTHS.map((m, i) => `<label><input type="radio" name="month" value="${i + 1}" /> ${m.slice(0, 3)}</label>`).join('');
+  $('#knownPlaces').innerHTML = [...new Set(DESTINATIONS.flatMap((d) => [d.city, ...d.country.split(' / ')]))]
+    .sort()
+    .map((p) => `<option value="${esc(p)}"></option>`)
+    .join('');
+  $('#regions').innerHTML = REGIONS.map((l) => chip('region', l.id, l.label)).join('');
+  $('#landscapes').innerHTML = LANDSCAPES.map((l) => chip('landscape', l.id, l.label)).join('');
+  $('#interests').innerHTML = INTERESTS.map((l) => chip('interest', l.id, l.label)).join('');
+  $('#styles').innerHTML = Object.entries(STYLES)
+    .map(
+      ([id, s]) => `<label><input type="radio" name="style" value="${id}" ${id === 'comfort' ? 'checked' : ''}/>
+        <span class="ico">${ICONS[id]}</span><span><b>${esc(s.label)}</b><br><small>${esc(s.stay)}</small></span></label>`,
+    )
     .join('');
 
   const today = new Date().toISOString().slice(0, 10);
-  const nextMonth = new Date();
-  nextMonth.setMonth(nextMonth.getMonth() + 2);
   $('#start').min = today;
   $('#start').value = addDays(today, 60);
   $('#end').value = addDays(today, 67);
-  $('#month').value = String(nextMonth.getMonth() + 1);
+  $('#end').min = addDays(today, 1);
+  const inTwoMonths = new Date();
+  inTwoMonths.setMonth(inTwoMonths.getMonth() + 2);
+  $(`input[name=month][value="${inTwoMonths.getMonth() + 1}"]`).checked = true;
 
   restore();
   bind();
   renderChildren();
   renderVisited();
-  syncDateMode();
+  syncDates();
+  initInstall();
 }
 
 function chip(name, value, label) {
-  return `<label><input type="checkbox" name="${name}" value="${value}" /> ${esc(label)}</label>`;
+  return `<label><input type="checkbox" name="${name}" value="${value}" /><span aria-hidden="true">${ICONS[value] ?? ''}</span> ${esc(label)}</label>`;
 }
 
 function bind() {
-  document.querySelectorAll('input[name=dateMode]').forEach((r) => r.addEventListener('change', syncDateMode));
-  ['#start', '#end', '#days', '#month'].forEach((s) => $(s).addEventListener('input', syncDateMode));
+  $$('input[name=dateMode], input[name=month]').forEach((r) => r.addEventListener('change', syncDates));
+  ['#end', '#days'].forEach((s) => $(s).addEventListener('input', syncDates));
   $('#start').addEventListener('change', () => {
     if ($('#end').value <= $('#start').value) $('#end').value = addDays($('#start').value, 7);
     $('#end').min = addDays($('#start').value, 1);
-    syncDateMode();
+    syncDates();
   });
+  $('#origin').addEventListener('change', updateSummary);
 
-  document.querySelectorAll('[data-step]').forEach((btn) =>
+  $$('[data-step]').forEach((btn) =>
     btn.addEventListener('click', () => {
       const delta = Number(btn.dataset.delta);
       if (btn.dataset.step === 'adults') state.adults = Math.min(9, Math.max(1, state.adults + delta));
@@ -76,20 +116,20 @@ function bind() {
     }),
   );
 
-  $('#visitedInput').addEventListener('keydown', (e) => {
+  const vi = $('#visitedInput');
+  vi.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
-      addVisited(e.target.value);
-    } else if (e.key === 'Backspace' && !e.target.value && state.visited.length) {
+      addVisited(vi.value);
+    } else if (e.key === 'Backspace' && !vi.value && state.visited.length) {
       state.visited.pop();
       renderVisited();
     }
   });
-  $('#visitedInput').addEventListener('change', (e) => {
-    // Picking from the datalist fires "change" without Enter.
-    if ([...$('#knownPlaces').options].some((o) => o.value === e.target.value)) addVisited(e.target.value);
+  vi.addEventListener('change', () => {
+    if ($$('#knownPlaces option').some((o) => o.value === vi.value)) addVisited(vi.value);
   });
-  $('#visitedInput').addEventListener('blur', (e) => addVisited(e.target.value));
+  vi.addEventListener('blur', () => addVisited(vi.value));
 
   $('#planner').addEventListener('submit', onSubmit);
 }
@@ -102,17 +142,16 @@ function addVisited(raw) {
 }
 
 function renderVisited() {
-  const box = $('#visitedTags');
-  box.querySelectorAll('.tag').forEach((t) => t.remove());
+  $$('#visitedTags .tag').forEach((t) => t.remove());
   state.visited.forEach((v, i) => {
     const el = document.createElement('span');
     el.className = 'tag';
-    el.innerHTML = `${esc(v)} <button type="button" aria-label="Remove ${esc(v)}">×</button>`;
+    el.innerHTML = `${esc(v)} <button type="button" aria-label="Remove ${esc(v)}">✕</button>`;
     el.querySelector('button').addEventListener('click', () => {
       state.visited.splice(i, 1);
       renderVisited();
     });
-    box.insertBefore(el, $('#visitedInput'));
+    $('#visitedTags').insertBefore(el, $('#visitedInput'));
   });
 }
 
@@ -121,48 +160,58 @@ function renderChildren() {
   $('#children').textContent = state.childAges.length;
   $('#childAges').innerHTML = state.childAges
     .map(
-      (age, i) => `<label>Child ${i + 1} age
+      (age, i) => `<label>Child ${i + 1}, age
         <select data-child="${i}">${Array.from({ length: 18 }, (_, a) => `<option value="${a}" ${a === age ? 'selected' : ''}>${a === 0 ? 'under 1' : a}</option>`).join('')}</select>
       </label>`,
     )
     .join('');
-  document.querySelectorAll('[data-child]').forEach((s) =>
+  $$('[data-child]').forEach((s) =>
     s.addEventListener('change', () => {
       state.childAges[Number(s.dataset.child)] = Number(s.value);
+      updateSummary();
     }),
   );
+  updateSummary();
 }
 
-function dateMode() {
-  return document.querySelector('input[name=dateMode]:checked').value;
+const dateMode = () => $('input[name=dateMode]:checked').value;
+const checked = (name) => $$(`input[name=${name}]:checked`).map((i) => i.value);
+
+function tripDays() {
+  if (dateMode() === 'flexible') return Number($('#days').value);
+  const nights = Math.round((new Date($('#end').value) - new Date($('#start').value)) / 86400000);
+  return nights > 0 ? nights + 1 : 0;
 }
 
-function syncDateMode() {
+function syncDates() {
   const exact = dateMode() === 'exact';
   $('#exactDates').hidden = !exact;
   $('#flexDates').hidden = exact;
-  let text = '';
-  if (exact && $('#start').value && $('#end').value) {
-    const nights = Math.round((new Date($('#end').value) - new Date($('#start').value)) / 86400000);
-    text = nights > 0 ? `${nights + 1} days, ${nights} nights` : 'The return date must be after the departure.';
-  } else if (!exact) {
-    const d = Number($('#days').value);
-    text = d >= 2 ? `${d} days, ${d - 1} nights, sometime in ${MONTHS[$('#month').value - 1]}` : '';
-  }
-  $('#tripLength').textContent = text;
+  $('#daysOut').textContent = $('#days').value;
+  const days = tripDays();
+  $('#tripLength').textContent = exact
+    ? days
+      ? `🗓️ ${days} days, ${days - 1} nights`
+      : 'The return date must be after the departure.'
+    : `🗓️ ${days} days, ${days - 1} nights, some time in ${MONTHS[checked('month')[0] - 1]}`;
+  updateSummary();
 }
 
-function checked(name) {
-  return [...document.querySelectorAll(`input[name=${name}]:checked`)].map((i) => i.value);
+function updateSummary() {
+  const kids = state.childAges.length;
+  const who = `${state.adults} adult${state.adults > 1 ? 's' : ''}${kids ? `, ${kids} child${kids > 1 ? 'ren' : ''}` : ''}`;
+  const origin = ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '';
+  const days = tripDays();
+  $('#summaryLine').textContent = `${days ? `${days} days · ` : ''}${who} · from ${origin}`;
 }
 
 function collect() {
-  const exact = dateMode() === 'exact';
   return {
     origin: $('#origin').value,
-    dates: exact
-      ? { mode: 'exact', start: $('#start').value, end: $('#end').value }
-      : { mode: 'flexible', month: Number($('#month').value), days: Number($('#days').value) },
+    dates:
+      dateMode() === 'exact'
+        ? { mode: 'exact', start: $('#start').value, end: $('#end').value }
+        : { mode: 'flexible', month: Number(checked('month')[0]), days: Number($('#days').value) },
     adults: state.adults,
     childAges: state.childAges,
     visited: state.visited,
@@ -173,240 +222,338 @@ function collect() {
     style: checked('style')[0],
     transport: checked('transport')[0],
     maxBudgetPerPerson: $('#maxBudget').value ? Number($('#maxBudget').value) : null,
+    limit: 60,
   };
-}
-
-// Remember the last search in this browser so a reload keeps it.
-function save(req) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(req));
-  } catch {
-    /* storage unavailable: fine */
-  }
 }
 
 function restore() {
   let req;
   try {
-    req = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    req = JSON.parse(store(STORAGE_KEY) || 'null');
   } catch {
     return;
   }
   if (!req) return;
-  if (req.origin) $('#origin').value = req.origin;
+  if (ORIGINS.some((o) => o.id === req.origin)) $('#origin').value = req.origin;
   state.adults = req.adults ?? state.adults;
   state.childAges = req.childAges ?? [];
   state.visited = req.visited ?? [];
-  const setRadio = (name, v) => v && document.querySelector(`input[name=${name}][value="${v}"]`)?.click();
-  setRadio('dateMode', req.dates?.mode);
+  const set = (name, v) => {
+    const el = v != null && $(`input[name=${name}][value="${v}"]`);
+    if (el) el.checked = true;
+  };
+  set('dateMode', req.dates?.mode);
   if (req.dates?.mode === 'flexible') {
-    $('#month').value = String(req.dates.month);
+    set('month', req.dates.month);
     $('#days').value = String(req.dates.days);
   } else if (req.dates?.start && req.dates.start >= $('#start').min) {
     $('#start').value = req.dates.start;
     $('#end').value = req.dates.end;
   }
-  setRadio('visitedMode', req.visitedMode);
-  setRadio('style', req.style);
-  setRadio('transport', req.transport);
-  for (const v of req.regions ?? []) document.querySelector(`input[name=region][value="${v}"]`)?.click();
-  for (const v of req.landscapes ?? []) document.querySelector(`input[name=landscape][value="${v}"]`)?.click();
-  for (const v of req.interests ?? []) document.querySelector(`input[name=interest][value="${v}"]`)?.click();
+  set('visitedMode', req.visitedMode);
+  set('style', req.style);
+  set('transport', req.transport);
+  (req.regions ?? []).forEach((v) => set('region', v));
+  (req.landscapes ?? []).forEach((v) => set('landscape', v));
+  (req.interests ?? []).forEach((v) => set('interest', v));
   if (req.maxBudgetPerPerson) $('#maxBudget').value = req.maxBudgetPerPerson;
 }
 
 // ---------- search ----------
 
-async function onSubmit(e) {
+function onSubmit(e) {
   e.preventDefault();
   addVisited($('#visitedInput').value);
   const req = collect();
   $('#formError').textContent = '';
   $('#submit').disabled = true;
   $('#submit').textContent = 'Scanning…';
-  try {
-    const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Search failed.');
-    save(req);
-    state.results = data;
-    renderResults(data);
-    $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } catch (err) {
-    $('#formError').textContent = err.message;
-  } finally {
-    $('#submit').disabled = false;
-    $('#submit').textContent = 'Find my holiday';
-  }
+  $('#results').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+  $('#results').scrollIntoView({ block: 'start' });
+  // Let the skeleton paint before the (fast, synchronous) search runs.
+  setTimeout(() => {
+    try {
+      state.data = search(req);
+      state.shown = PAGE;
+      state.withinBudget = false;
+      store(STORAGE_KEY, JSON.stringify(req));
+      renderResults();
+    } catch (err) {
+      $('#results').innerHTML = '';
+      $('#formError').textContent = err.message;
+      $('#step1').scrollIntoView();
+    } finally {
+      $('#submit').disabled = false;
+      $('#submit').textContent = 'Find my holiday';
+    }
+  }, 250);
 }
 
 // ---------- results ----------
 
-function travellersText(trip) {
-  const a = `${trip.adults} adult${trip.adults > 1 ? 's' : ''}`;
-  return trip.children ? `${a} and ${trip.children} child${trip.children > 1 ? 'ren' : ''}` : a;
+const SORTS = {
+  match: (a, b) => b.score - a.score || a.total - b.total,
+  total: (a, b) => a.total - b.total,
+  perPerson: (a, b) => a.perPerson - b.perPerson,
+  travel: (a, b) => chosenTransport(a).hours - chosenTransport(b).hours,
+};
+const chosenTransport = (r) => r.transport.options.find((o) => o.mode === r.transport.chosen);
+
+function visibleResults() {
+  let list = [...state.data.results].sort(SORTS[state.sort]);
+  if (state.withinBudget) list = list.filter((r) => !r.overBudget);
+  return list;
 }
 
-function renderResults(data) {
-  const { trip, results } = data;
+function renderResults() {
+  const { trip } = state.data;
+  const list = visibleResults();
   const when = trip.flexible
-    ? `${trip.days} days in ${MONTHS[trip.month - 1]} (priced from ${fmtDate(trip.start)})`
-    : `${fmtDate(trip.start)} – ${fmtDate(trip.end)}, ${trip.days} days`;
-  const head = `<div class="summary">
-      <h2>${results.length} holidays for you</h2>
-      <p>From ${esc(trip.origin)} · ${when} · ${travellersText(trip)}${data.skippedVisited ? ` · ${data.skippedVisited} place${data.skippedVisited > 1 ? 's' : ''} you have visited left out` : ''}</p>
-    </div>`;
-  if (!results.length) {
-    $('#results').innerHTML = head + `<p class="empty">Nothing matched. Try fewer filters or another month.</p>`;
-    return;
-  }
-  $('#results').innerHTML = head + results.map((r, i) => resultCard(r, i, trip)).join('');
-  results.forEach((r, i) => wireExcursions(r, i));
+    ? `${trip.days} days in ${MONTHS[trip.month - 1]}`
+    : `${fmtDate(trip.start)} – ${fmtDate(trip.end)} · ${trip.days} days`;
+  const kids = trip.children ? ` + ${trip.children} child${trip.children > 1 ? 'ren' : ''}` : '';
+  const skipped = state.data.skippedVisited ? ` · ${state.data.skippedVisited} visited place${state.data.skippedVisited > 1 ? 's' : ''} hidden` : '';
+  const hasBudget = state.data.results.some((r) => r.overBudget) || $('#maxBudget').value;
+
+  $('#results').innerHTML = `
+    <div class="results-head">
+      <div>
+        <h2>${list.length ? `Top picks for you` : 'No matches'}</h2>
+        <p>From ${esc(trip.origin)} · ${when} · ${trip.adults} adult${trip.adults > 1 ? 's' : ''}${kids}${skipped}</p>
+      </div>
+      <div class="toolbar">
+        <select id="sortBy" aria-label="Sort results">
+          <option value="match">Best match</option>
+          <option value="total">Lowest total</option>
+          <option value="perPerson">Lowest per person</option>
+          <option value="travel">Shortest journey</option>
+        </select>
+        ${hasBudget ? `<label class="toggle"><input type="checkbox" id="withinBudget" ${state.withinBudget ? 'checked' : ''}/> Within budget</label>` : ''}
+        <a class="ghost-btn" href="#step1">✏️ Edit</a>
+      </div>
+    </div>
+    <div id="cards">${
+      list.length
+        ? list.slice(0, state.shown).map((r, i) => resultCard(r, i, trip)).join('')
+        : '<p class="empty">Nothing matched. Try fewer filters, another region or another month.</p>'
+    }</div>
+    ${list.length > state.shown ? `<div class="more-wrap"><button type="button" class="ghost-btn" id="showMore">Show ${Math.min(PAGE, list.length - state.shown)} more</button></div>` : ''}`;
+
+  $('#sortBy').value = state.sort;
+  $('#sortBy').addEventListener('change', (e) => {
+    state.sort = e.target.value;
+    renderResults();
+  });
+  $('#withinBudget')?.addEventListener('change', (e) => {
+    state.withinBudget = e.target.checked;
+    renderResults();
+  });
+  $('#showMore')?.addEventListener('click', () => {
+    state.shown += PAGE;
+    renderResults();
+  });
+  list.slice(0, state.shown).forEach(wireCard);
+}
+
+function seasonPill(r, month) {
+  const m = MONTHS[month - 1];
+  if (r.season === 'best') return `<span class="pill good">☀️ ${m} is ideal</span>`;
+  if (r.season === 'ok') return `<span class="pill">🌤️ ${m} is fine</span>`;
+  return `<span class="pill warn">🌧️ ${m} is off-season</span>`;
 }
 
 function resultCard(r, i, trip) {
-  const t = r.transport.options.find((o) => o.mode === r.transport.chosen);
+  const t = chosenTransport(r);
+  const kids = r.perTraveller.filter((p) => p.kind !== 'adult');
+  const mainLand = r.landscapes[0];
   const pills = [
-    `<span class="pill ${r.season === 'best' ? 'good' : r.season === 'off' ? 'warn' : ''}">${seasonText(r, trip.month)}</span>`,
+    seasonPill(r, trip.month),
     ...r.festivals.map((f) => `<span class="pill good">🎉 ${esc(f.name)}</span>`),
     ...r.reasons.filter((x) => !x.startsWith('Festival') && !x.includes('best months')).map((x) => `<span class="pill">${esc(x)}</span>`),
     r.overBudget ? `<span class="pill warn">Over your budget</span>` : '',
   ].join('');
 
-  return `<article class="card result" id="r${i}">
-    <div class="result-head">
-      <div>
-        <h3>${i + 1}. ${esc(r.city)} <span class="country">${esc(r.country)}</span></h3>
-        <p class="sum">${esc(r.summary)}</p>
-        <div class="pills">${pills}</div>
+  return `<article class="card result" id="res-${r.id}" style="animation-delay:${Math.min(i, 6) * 40}ms">
+    <div class="band ${mainLand}">
+      <div class="band-left">
+        <span class="emoji" aria-hidden="true">${ICONS[mainLand] ?? '🧭'}</span>
+        <div>
+          <span class="rank">#${i + 1} · ${ICONS[r.region] ?? ''} ${esc(REGIONS.find((x) => x.id === r.region)?.label ?? '')}</span>
+          <h3>${esc(r.city)}</h3>
+          <div class="where">${esc(r.country)}</div>
+        </div>
       </div>
-      <div class="score"><b>${r.score}</b><span>match</span></div>
+      <div class="ring" style="--p:${r.score}" title="How well it matches"><span>${r.score}<small>match</small></span></div>
     </div>
-
-    <div class="money">
-      <div><b data-total>${eur.format(r.total)}</b><span>Whole trip, ${trip.days} days</span></div>
-      <div><b data-pp>${eur.format(r.perPerson)}</b><span>Average per person</span></div>
-      <div><b data-adult>${eur.format(r.perAdult)}</b><span>Per adult</span></div>
-      ${childSummary(r)}
-      <div><b>${t.mode === 'train' ? '🚆' : '✈️'} ${t.hours} h</b><span>${t.mode === 'train' ? 'Train' : 'Flight'} each way</span></div>
+    <div class="result-body">
+      <p class="sum">${esc(r.summary)}</p>
+      <div class="pills">${pills}</div>
     </div>
-
-    <details class="more">
-      <summary>Budget, deals, tours and festivals</summary>
-      <div class="body">
-        <div>
-          <h4>Where the money goes</h4>
-          <div data-breakdown>${breakdownHtml(r)}</div>
-          <h4 style="margin-top:16px">Per traveller</h4>
-          <ul data-travellers>${travellersHtml(r)}</ul>
+    <div class="kpis">
+      <div class="kpi main"><b data-total>${eur.format(r.total)}</b><span>Whole trip · ${trip.days} days</span></div>
+      <div class="kpi"><b data-pp>${eur.format(r.perPerson)}</b><span>Average per person</span></div>
+      <div class="kpi"><b data-adult>${eur.format(r.perAdult)}</b><span>Per adult</span></div>
+      ${kids.length ? `<div class="kpi"><b data-kids>${eur.format(kids.reduce((s, k) => s + k.total, 0))}</b><span>Children (age ${kids.map((k) => k.age).join(', ')})</span></div>` : ''}
+      <div class="kpi"><b>${t.mode === 'train' ? '🚆' : '✈️'} ${t.hours} h</b><span>${t.mode === 'train' ? 'Train' : 'Flight'} each way</span></div>
+    </div>
+    <button type="button" class="expand" aria-expanded="false">Budget, tours, deals & festivals <span class="chev">▾</span></button>
+    <div class="details" hidden>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="true" data-tab="budget">💶 Budget</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="tours">📸 Tours</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="deals">🏷️ Deals</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="info">ℹ️ Trip info</button>
+      </div>
+      <div class="panel" data-panel="budget">
+        <div class="two-col">
+          <div><h4>Where the money goes</h4><div data-breakdown>${breakdownHtml(r)}</div></div>
+          <div><h4>Per traveller</h4><ul data-travellers>${travellersHtml(r)}</ul></div>
         </div>
-        <div>
-          <h4>Getting there <span class="muted">(return, all travellers)</span></h4>
-          <ul>${r.transport.options
-            .map(
-              (o) => `<li class="row"><span>${o.mode === 'train' ? '🚆 Train' : '✈️ Flight'} · ~${o.hours} h · ${esc(o.note)}${o.mode === r.transport.chosen ? ' <b>(in budget)</b>' : ''}</span><span class="num">${eur.format(o.total)}</span></li>`,
-            )
-            .join('')}</ul>
-          <h4 style="margin-top:16px">Stay</h4>
-          <ul><li class="row"><span>${r.stay.rooms} room${r.stay.rooms > 1 ? 's' : ''} × ${r.stay.nights} nights, ${esc(r.stay.kind)}</span><span class="num">${eur.format(r.stay.nightlyRate)}/night</span></li></ul>
-          ${
-            r.festivals.length
-              ? `<h4 style="margin-top:16px">Festivals while you are there</h4><ul>${r.festivals.map((f) => `<li><b>${esc(f.name)}</b><br><span class="muted">${esc(f.note)}</span></li>`).join('')}</ul>`
-              : ''
-          }
-          <h4 style="margin-top:16px">Best months</h4>
-          <p class="muted" style="margin:0">${r.bestMonths.map((m) => MONTHS[m - 1]).join(', ')}</p>
-        </div>
-        <div>
-          <h4>Tours & excursions <span class="muted">(tick to add)</span></h4>
-          <ul>${r.excursions
-            .map(
-              (x, xi) => `<li><label class="excursion">
-                <input type="checkbox" data-ex="${xi}" ${x.suggested ? 'checked' : ''} />
-                <span class="grow">${esc(x.name)}<br><span class="muted">${esc(x.kind)} · ~${x.hours} h · ${eur.format(x.pricePerAdult)} per adult</span></span>
-                <span class="num">${eur.format(x.groupCost)}</span>
-              </label></li>`,
-            )
-            .join('')}</ul>
-        </div>
-        <div>
-          <h4>Deals & ways to save</h4>
-          <ul>${r.deals
-            .map(
-              (d) => `<li><b>${esc(d.title)}</b>${d.saving ? ` <span class="saving">save ~${eur.format(d.saving)}</span>` : ''}<br><span class="muted">${esc(d.detail)}</span></li>`,
-            )
-            .join('')}</ul>
+      </div>
+      <div class="panel" data-panel="tours" hidden>
+        <h4>Tours & excursions <span class="muted">— tick to add to the budget</span></h4>
+        <ul>${r.excursions
+          .map(
+            (x, xi) => `<li><label class="excursion">
+              <input type="checkbox" data-ex="${xi}" ${x.suggested ? 'checked' : ''} />
+              <span class="grow">${ICONS[x.kind] ?? ''} ${esc(x.name)}<br><span class="muted">${esc(x.kind)} · ~${x.hours} h · ${eur.format(x.pricePerAdult)} per adult</span></span>
+              <span class="num">${eur.format(x.groupCost)}</span>
+            </label></li>`,
+          )
+          .join('')}</ul>
+      </div>
+      <div class="panel" data-panel="deals" hidden>
+        <ul>${r.deals
+          .map((d) => `<li><div class="row"><b>${esc(d.title)}</b>${d.saving ? `<span class="saving">save ~${eur.format(d.saving)}</span>` : ''}</div><span class="muted">${esc(d.detail)}</span></li>`)
+          .join('')}</ul>
+      </div>
+      <div class="panel" data-panel="info" hidden>
+        <div class="two-col">
+          <div>
+            <h4>Getting there <span class="muted">— return, everyone</span></h4>
+            <ul>${r.transport.options
+              .map(
+                (o) => `<li class="row"><span>${o.mode === 'train' ? '🚆 Train' : '✈️ Flight'} · ~${o.hours} h<br><span class="muted">${esc(o.note)}${o.mode === r.transport.chosen ? ' · in budget' : ''}</span></span><span class="num">${eur.format(o.total)}</span></li>`,
+              )
+              .join('')}</ul>
+            <h4>Stay</h4>
+            <ul><li class="row"><span>${r.stay.rooms} room${r.stay.rooms > 1 ? 's' : ''} × ${r.stay.nights} nights<br><span class="muted">${esc(r.stay.kind)}</span></span><span class="num">${eur.format(r.stay.nightlyRate)}/night</span></li></ul>
+          </div>
+          <div>
+            ${r.festivals.length ? `<h4>Festivals while you are there</h4><ul>${r.festivals.map((f) => `<li><b>🎉 ${esc(f.name)}</b><br><span class="muted">${esc(f.note)}</span></li>`).join('')}</ul>` : ''}
+            <h4>Best months to go</h4>
+            <p class="muted" style="margin:0">${r.bestMonths.map((m) => MONTHS[m - 1]).join(', ')}</p>
+          </div>
         </div>
       </div>
       <div class="links">
-        <a class="button ghost" href="${esc(r.links.flights)}" target="_blank" rel="noopener">Live flight prices</a>
-        ${r.transport.options.some((o) => o.mode === 'train') ? `<a class="button ghost" href="${esc(r.links.train)}" target="_blank" rel="noopener">Train tickets</a>` : ''}
-        <a class="button ghost" href="${esc(r.links.hotels)}" target="_blank" rel="noopener">Hotels for your dates</a>
-        <a class="button ghost" href="${esc(r.links.tours)}" target="_blank" rel="noopener">Book tours</a>
+        <a class="ghost-btn" href="${esc(r.links.flights)}" target="_blank" rel="noopener">✈️ Live flights</a>
+        ${r.transport.options.some((o) => o.mode === 'train') ? `<a class="ghost-btn" href="${esc(r.links.train)}" target="_blank" rel="noopener">🚆 Trains</a>` : ''}
+        <a class="ghost-btn" href="${esc(r.links.hotels)}" target="_blank" rel="noopener">🏨 Hotels</a>
+        <a class="ghost-btn" href="${esc(r.links.tours)}" target="_blank" rel="noopener">🎟️ Tours</a>
       </div>
-    </details>
+    </div>
   </article>`;
-}
-
-function seasonText(r, month) {
-  const m = MONTHS[month - 1];
-  if (r.season === 'best') return `☀️ ${m} is ideal`;
-  if (r.season === 'ok') return `${m} is fine`;
-  return `${m} is off-season`;
-}
-
-function childSummary(r) {
-  const kids = r.perTraveller.filter((p) => p.kind !== 'adult');
-  if (!kids.length) return '';
-  const ages = kids.map((k) => k.age).join(', ');
-  const total = kids.reduce((s, k) => s + k.total, 0);
-  return `<div><b data-kids>${eur.format(total)}</b><span>All children (age ${ages})</span></div>`;
 }
 
 function breakdownHtml(r) {
   const total = Object.values(r.breakdown).reduce((a, b) => a + b, 0) || 1;
   const bar = PARTS.map((p) => `<i style="width:${(r.breakdown[p.key] / total) * 100}%;background:${p.color}" title="${p.label}"></i>`).join('');
-  const rows = PARTS.map(
-    (p) => `<li class="row"><span><span class="legend"><span><i style="background:${p.color}"></i>${p.label}</span></span></span><span class="num">${eur.format(r.breakdown[p.key])}</span></li>`,
-  ).join('');
+  const rows = PARTS.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${p.label}</span><span class="num">${eur.format(r.breakdown[p.key])}</span></li>`).join('');
   return `<div class="bar">${bar}</div><ul>${rows}<li class="row"><b>Total</b><b class="num">${eur.format(r.total)}</b></li></ul>`;
 }
 
 function travellersHtml(r) {
-  return r.perTraveller.map((p) => `<li class="row"><span>${esc(p.label)}</span><span class="num">${eur.format(p.total)}</span></li>`).join('');
+  return r.perTraveller.map((p) => `<li class="row"><span>${p.kind === 'adult' ? '🧑' : p.kind === 'infant' ? '👶' : '🧒'} ${esc(p.label)}</span><span class="num">${eur.format(p.total)}</span></li>`).join('');
 }
 
-// Ticking an excursion changes the excursion line and every total that includes it.
-const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
+function wireCard(r) {
+  const card = $(`#res-${r.id}`);
+  const expand = $('.expand', card);
+  expand.addEventListener('click', () => {
+    const open = expand.getAttribute('aria-expanded') !== 'true';
+    expand.setAttribute('aria-expanded', String(open));
+    $('.details', card).hidden = !open;
+  });
+  $$('[data-tab]', card).forEach((tab) =>
+    tab.addEventListener('click', () => {
+      $$('[data-tab]', card).forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      $$('[data-panel]', card).forEach((p) => (p.hidden = p.dataset.panel !== tab.dataset.tab));
+    }),
+  );
 
-function wireExcursions(r, i) {
-  const card = $(`#r${i}`);
-  const base = {
-    breakdown: { ...r.breakdown },
-    perTraveller: r.perTraveller.map((p) => ({ ...p, parts: { ...p.parts } })),
-  };
-  card.querySelectorAll('[data-ex]').forEach((box) =>
+  // Ticking an excursion changes the excursion line and every total that includes it.
+  if (!r.base) r.base = { breakdown: { ...r.breakdown }, perTraveller: r.perTraveller.map((p) => ({ ...p, parts: { ...p.parts } })) };
+  $$('[data-ex]', card).forEach((box) =>
     box.addEventListener('change', () => {
-      const chosen = [...card.querySelectorAll('[data-ex]:checked')].map((b) => r.excursions[Number(b.dataset.ex)]);
-      r.perTraveller = base.perTraveller.map((p) => {
+      $$('[data-ex]', card).forEach((b) => (r.excursions[Number(b.dataset.ex)].suggested = b.checked));
+      const chosen = r.excursions.filter((x) => x.suggested);
+      r.perTraveller = r.base.perTraveller.map((p) => {
         const ex = Math.round(chosen.reduce((s, x) => s + x.pricePerAdult * EXCURSION_SHARE[p.kind], 0));
         return { ...p, total: p.total - p.parts.excursions + ex, parts: { ...p.parts, excursions: ex } };
       });
-      r.breakdown = { ...base.breakdown, excursions: r.perTraveller.reduce((s, p) => s + p.parts.excursions, 0) };
+      r.breakdown = { ...r.base.breakdown, excursions: r.perTraveller.reduce((s, p) => s + p.parts.excursions, 0) };
       r.total = Object.values(r.breakdown).reduce((a, b) => a + b, 0);
       r.perPerson = Math.round(r.total / r.perTraveller.length);
       r.perAdult = r.perTraveller.find((p) => p.kind === 'adult').total;
-      card.querySelector('[data-total]').textContent = eur.format(r.total);
-      card.querySelector('[data-pp]').textContent = eur.format(r.perPerson);
-      card.querySelector('[data-adult]').textContent = eur.format(r.perAdult);
-      const kids = card.querySelector('[data-kids]');
+      $('[data-total]', card).textContent = eur.format(r.total);
+      $('[data-pp]', card).textContent = eur.format(r.perPerson);
+      $('[data-adult]', card).textContent = eur.format(r.perAdult);
+      const kids = $('[data-kids]', card);
       if (kids) kids.textContent = eur.format(r.perTraveller.filter((p) => p.kind !== 'adult').reduce((s, k) => s + k.total, 0));
-      card.querySelector('[data-breakdown]').innerHTML = breakdownHtml(r);
-      card.querySelector('[data-travellers]').innerHTML = travellersHtml(r);
+      $('[data-breakdown]', card).innerHTML = breakdownHtml(r);
+      $('[data-travellers]', card).innerHTML = travellersHtml(r);
     }),
   );
 }
 
-init().catch((err) => {
-  $('#formError').textContent = `Could not load the planner: ${err.message}`;
-});
+// ---------- theme, install, offline ----------
+
+function initTheme() {
+  const saved = store(THEME_KEY);
+  if (saved) document.documentElement.dataset.theme = saved;
+  $('#themeBtn').addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme
+      ? document.documentElement.dataset.theme === 'dark'
+      : matchMedia('(prefers-color-scheme: dark)').matches;
+    const next = dark ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    store(THEME_KEY, next);
+  });
+}
+
+function initInstall() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  // Android / desktop Chrome: offer our own Install button.
+  let deferred;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferred = e;
+    $('#installBtn').hidden = false;
+  });
+  $('#installBtn').addEventListener('click', async () => {
+    if (!deferred) return;
+    deferred.prompt();
+    await deferred.userChoice;
+    deferred = null;
+    $('#installBtn').hidden = true;
+  });
+  window.addEventListener('appinstalled', () => ($('#installBtn').hidden = true));
+  // iPhone / iPad Safari has no install prompt: explain Add to Home Screen once.
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios && !standalone && !store('holidayscanner.iosHintClosed')) $('#iosHint').hidden = false;
+  $('#iosHintClose').addEventListener('click', () => {
+    $('#iosHint').hidden = true;
+    store('holidayscanner.iosHintClosed', '1');
+  });
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+
+try {
+  init();
+} catch (err) {
+  $('#formError').textContent = `Could not start the planner: ${err.message}`;
+}

@@ -325,6 +325,7 @@ function validate(req) {
     landscapes: Array.isArray(req.landscapes) ? req.landscapes : [],
     visited: (Array.isArray(req.visited) ? req.visited : []).map((v) => String(v)).filter((v) => v.trim()),
     visitedMode: req.visitedMode === 'similar' ? 'similar' : 'different',
+    limit: Math.min(100, Math.max(1, Math.round(Number(req.limit) || MAX_RESULTS))),
     regions: Array.isArray(req.regions) ? req.regions.filter((r) => REGIONS.some((x) => x.id === r)) : [],
   };
 }
@@ -468,6 +469,7 @@ export function search(req, today = new Date()) {
       country: dest.country,
       summary: dest.summary,
       landscapes: dest.landscapes,
+      region: dest.region,
       score: Math.max(0, Math.min(100, round(score))),
       reasons,
       season,
@@ -503,7 +505,8 @@ export function search(req, today = new Date()) {
       style: input.style,
     },
     skippedVisited,
-    results: results.slice(0, MAX_RESULTS),
+    matched: results.length,
+    results: results.slice(0, input.limit),
   };
 }
 
