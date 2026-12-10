@@ -24,6 +24,11 @@
         </a>
         <div class="appbar-actions">
           <button type="button" class="pill-btn" id="installBtn" hidden>Install app</button>
+          <select id="currencySel" class="currency-sel" aria-label="Currency">
+            <option value="EUR">€ EUR</option>
+            <option value="USD">$ USD</option>
+            <option value="INR">₹ INR</option>
+          </select>
           <button type="button" class="icon-btn" id="themeBtn" aria-label="Switch light or dark theme">◐</button>
         </div>
       </div>
@@ -176,8 +181,8 @@
               </div>
             </div>
             <label class="field">
-              <span class="label">Max per person <small>EUR, optional</small></span>
-              <div class="money-input"><span>€</span><input type="number" id="maxBudget" min="0" step="50" inputmode="numeric" placeholder="1500" /></div>
+              <span class="label">Max per person <small><span id="budgetCurrency">EUR</span>, optional</small></span>
+              <div class="money-input"><span id="budgetSymbol">€</span><input type="number" id="maxBudget" min="0" step="50" inputmode="numeric" placeholder="1500" /></div>
             </label>
           </div>
         </section>

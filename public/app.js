@@ -28,8 +28,99 @@ const THEME_KEY = 'holidayscanner.theme';
 const PAGE = 10;
 const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
 
-const state = { adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
-const eur = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+// Used until live rates load, and offline. Roughly the ECB rates of December 2026.
+const FALLBACK_RATES = { EUR: 1, USD: 1.09, INR: 100, date: null, live: false };
+const state = { currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
+// ---------- currency ----------
+// The engine prices everything in EUR; the page converts for display. Rates come from the
+// European Central Bank (via frankfurter.dev), cached for a day; built-in rates cover offline use.
+const CURRENCIES = {
+  EUR: { locale: 'en-IE', symbol: '€', step: 50, roundTo: 1 },
+  USD: { locale: 'en-US', symbol: '$', step: 50, roundTo: 1 },
+  INR: { locale: 'en-IN', symbol: '₹', step: 5000, roundTo: 10 },
+};
+const CURRENCY_KEY = 'holidayscanner.currency';
+const RATES_KEY = 'holidayscanner.rates';
+const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=EUR&symbols=USD,INR';
+const formatters = {};
+
+function money(eurAmount) {
+  const c = state.currency;
+  const { locale, roundTo } = CURRENCIES[c];
+  formatters[c] ??= new Intl.NumberFormat(locale, { style: 'currency', currency: c, maximumFractionDigits: 0 });
+  const value = Math.round((eurAmount * state.rates[c]) / roundTo) * roundTo;
+  return formatters[c].format(value);
+}
+const toEur = (amount) => amount / state.rates[state.currency];
+const fromEur = (amount) => Math.round((amount * state.rates[state.currency]) / CURRENCIES[state.currency].roundTo) * CURRENCIES[state.currency].roundTo;
+
+function defaultCurrency() {
+  let tz = '';
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    /* ignore */
+  }
+  if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta') return 'INR';
+  if (tz.startsWith('America/') || tz.startsWith('Pacific/Honolulu')) return 'USD';
+  return 'EUR';
+}
+
+function initCurrency() {
+  const saved = store(CURRENCY_KEY);
+  state.currency = CURRENCIES[saved] ? saved : defaultCurrency();
+  try {
+    const cached = JSON.parse(store(RATES_KEY) || 'null');
+    if (cached?.USD && cached?.INR) state.rates = { ...cached, live: false };
+  } catch {
+    /* ignore */
+  }
+  $('#currencySel').value = state.currency;
+  syncCurrencyUi();
+  $('#currencySel').addEventListener('change', () => {
+    // Keep the budget the person typed meaning the same amount of money.
+    const typed = Number($('#maxBudget').value);
+    const inEur = typed ? toEur(typed) : null;
+    state.currency = $('#currencySel').value;
+    store(CURRENCY_KEY, state.currency);
+    if (inEur) $('#maxBudget').value = fromEur(inEur);
+    syncCurrencyUi();
+    if (state.data) renderResults();
+  });
+  refreshRates();
+}
+
+async function refreshRates() {
+  const fresh = state.rates.fetchedAt && Date.now() - state.rates.fetchedAt < 12 * 60 * 60 * 1000;
+  if (fresh) return;
+  try {
+    const res = await fetch(RATES_URL, { cache: 'no-store' });
+    if (!res.ok) return;
+    const body = await res.json();
+    if (!(body.rates?.USD > 0 && body.rates?.INR > 0)) return;
+    state.rates = { EUR: 1, USD: body.rates.USD, INR: body.rates.INR, date: body.date, fetchedAt: Date.now(), live: true };
+    store(RATES_KEY, JSON.stringify(state.rates));
+    syncCurrencyUi();
+    if (state.data) renderResults();
+  } catch {
+    /* offline: keep cached or built-in rates */
+  }
+}
+
+function rateNote() {
+  if (state.currency === 'EUR') return 'Prices in EUR.';
+  const r = state.rates[state.currency];
+  const shown = state.currency === 'INR' ? r.toFixed(1) : r.toFixed(3);
+  return `Converted from EUR at 1 € = ${CURRENCIES[state.currency].symbol}${shown}${state.rates.date ? ` (ECB rate, ${state.rates.date})` : ' (approximate rate)'}.`;
+}
+
+function syncCurrencyUi() {
+  const c = CURRENCIES[state.currency];
+  $('#budgetSymbol').textContent = c.symbol;
+  $('#budgetCurrency').textContent = state.currency;
+  $('#maxBudget').step = String(c.step);
+  $('#maxBudget').placeholder = String(fromEur(1500));
+}
 const fmtDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 function esc(s) {
@@ -54,6 +145,7 @@ function store(key, value) {
 
 function init() {
   initTheme();
+  initCurrency();
   const countries = new Set(DESTINATIONS.flatMap((d) => d.country.split(' / ')));
   $('#heroStats').innerHTML = [`🗺️ ${DESTINATIONS.length} destinations`, `🌐 ${countries.size} countries`, '👨‍👩‍👧 Priced for kids too', '🎉 Festivals & deals']
     .map((s) => `<li>${s}</li>`)
@@ -232,7 +324,8 @@ function collect() {
     interests: checked('interest'),
     style: checked('style')[0],
     transport: checked('transport')[0],
-    maxBudgetPerPerson: $('#maxBudget').value ? Number($('#maxBudget').value) : null,
+    // The engine works in EUR, whatever currency the page shows.
+    maxBudgetPerPerson: $('#maxBudget').value ? Math.round(toEur(Number($('#maxBudget').value))) : null,
     limit: 60,
   };
 }
@@ -271,7 +364,7 @@ function restore() {
   (req.regions ?? []).forEach((v) => set('region', v));
   (req.landscapes ?? []).forEach((v) => set('landscape', v));
   (req.interests ?? []).forEach((v) => set('interest', v));
-  if (req.maxBudgetPerPerson) $('#maxBudget').value = req.maxBudgetPerPerson;
+  if (req.maxBudgetPerPerson) $('#maxBudget').value = fromEur(req.maxBudgetPerPerson);
 }
 
 // ---------- where the traveller is ----------
@@ -402,6 +495,7 @@ function renderResults() {
     <div class="results-head">
       <div>
         <h2>${list.length ? `Top picks for you` : 'No matches'}</h2>
+        <p class="rate-note">${rateNote()}</p>
         <p>From ${trip.toHubKm > 40 ? `your location · flights via ${esc(trip.departureHub)} (${trip.toHubKm} km)` : esc(trip.departureHub)} · ${when} · ${trip.adults} adult${trip.adults > 1 ? 's' : ''}${kids}${skipped}</p>
       </div>
       <div class="toolbar">
@@ -473,10 +567,10 @@ function resultCard(r, i, trip) {
       <div class="pills">${pills}</div>
     </div>
     <div class="kpis">
-      <div class="kpi main"><b data-total>${eur.format(r.total)}</b><span>Whole trip · ${trip.days} days</span></div>
-      <div class="kpi"><b data-pp>${eur.format(r.perPerson)}</b><span>Average per person</span></div>
-      <div class="kpi"><b data-adult>${eur.format(r.perAdult)}</b><span>Per adult</span></div>
-      ${kids.length ? `<div class="kpi"><b data-kids>${eur.format(kids.reduce((s, k) => s + k.total, 0))}</b><span>Children (age ${kids.map((k) => k.age).join(', ')})</span></div>` : ''}
+      <div class="kpi main"><b data-total>${money(r.total)}</b><span>Whole trip · ${trip.days} days</span></div>
+      <div class="kpi"><b data-pp>${money(r.perPerson)}</b><span>Average per person</span></div>
+      <div class="kpi"><b data-adult>${money(r.perAdult)}</b><span>Per adult</span></div>
+      ${kids.length ? `<div class="kpi"><b data-kids>${money(kids.reduce((s, k) => s + k.total, 0))}</b><span>Children (age ${kids.map((k) => k.age).join(', ')})</span></div>` : ''}
       <div class="kpi"><b>${t.mode === 'train' ? '🚆' : '✈️'} ${t.hours} h</b><span>${t.mode === 'train' ? 'Train' : 'Flight'} each way</span></div>
     </div>
     <button type="button" class="expand" aria-expanded="false">Budget, tours, deals & festivals <span class="chev">▾</span></button>
@@ -499,15 +593,15 @@ function resultCard(r, i, trip) {
           .map(
             (x, xi) => `<li><label class="excursion">
               <input type="checkbox" data-ex="${xi}" ${x.suggested ? 'checked' : ''} />
-              <span class="grow">${ICONS[x.kind] ?? ''} ${esc(x.name)}<br><span class="muted">${esc(x.kind)} · ~${x.hours} h · ${eur.format(x.pricePerAdult)} per adult</span></span>
-              <span class="num">${eur.format(x.groupCost)}</span>
+              <span class="grow">${ICONS[x.kind] ?? ''} ${esc(x.name)}<br><span class="muted">${esc(x.kind)} · ~${x.hours} h · ${money(x.pricePerAdult)} per adult</span></span>
+              <span class="num">${money(x.groupCost)}</span>
             </label></li>`,
           )
           .join('')}</ul>
       </div>
       <div class="panel" data-panel="deals" hidden>
         <ul>${r.deals
-          .map((d) => `<li><div class="row"><b>${esc(d.title)}</b>${d.saving ? `<span class="saving">save ~${eur.format(d.saving)}</span>` : ''}</div><span class="muted">${esc(d.detail)}</span></li>`)
+          .map((d) => `<li><div class="row"><b>${esc(d.title)}</b>${d.saving ? `<span class="saving">save ~${money(d.saving)}</span>` : ''}</div><span class="muted">${esc(d.detail)}</span></li>`)
           .join('')}</ul>
       </div>
       <div class="panel" data-panel="info" hidden>
@@ -516,11 +610,11 @@ function resultCard(r, i, trip) {
             <h4>Getting there <span class="muted">— return, everyone</span></h4>
             <ul>${r.transport.options
               .map(
-                (o) => `<li class="row"><span>${o.mode === 'train' ? '🚆 Train' : '✈️ Flight'} · ~${o.hours} h<br><span class="muted">${esc(o.note)}${o.mode === r.transport.chosen ? ' · in budget' : ''}</span></span><span class="num">${eur.format(o.total)}</span></li>`,
+                (o) => `<li class="row"><span>${o.mode === 'train' ? '🚆 Train' : '✈️ Flight'} · ~${o.hours} h<br><span class="muted">${esc(o.note)}${o.mode === r.transport.chosen ? ' · in budget' : ''}</span></span><span class="num">${money(o.total)}</span></li>`,
               )
               .join('')}</ul>
             <h4>Stay</h4>
-            <ul><li class="row"><span>${r.stay.rooms} room${r.stay.rooms > 1 ? 's' : ''} × ${r.stay.nights} nights<br><span class="muted">${esc(r.stay.kind)}</span></span><span class="num">${eur.format(r.stay.nightlyRate)}/night</span></li></ul>
+            <ul><li class="row"><span>${r.stay.rooms} room${r.stay.rooms > 1 ? 's' : ''} × ${r.stay.nights} nights<br><span class="muted">${esc(r.stay.kind)}</span></span><span class="num">${money(r.stay.nightlyRate)}/night</span></li></ul>
           </div>
           <div>
             ${r.festivals.length ? `<h4>Festivals while you are there</h4><ul>${r.festivals.map((f) => `<li><b>🎉 ${esc(f.name)}</b><br><span class="muted">${esc(f.note)}</span></li>`).join('')}</ul>` : ''}
@@ -542,12 +636,12 @@ function resultCard(r, i, trip) {
 function breakdownHtml(r) {
   const total = Object.values(r.breakdown).reduce((a, b) => a + b, 0) || 1;
   const bar = PARTS.map((p) => `<i style="width:${(r.breakdown[p.key] / total) * 100}%;background:${p.color}" title="${p.label}"></i>`).join('');
-  const rows = PARTS.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${p.label}</span><span class="num">${eur.format(r.breakdown[p.key])}</span></li>`).join('');
-  return `<div class="bar">${bar}</div><ul>${rows}<li class="row"><b>Total</b><b class="num">${eur.format(r.total)}</b></li></ul>`;
+  const rows = PARTS.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${p.label}</span><span class="num">${money(r.breakdown[p.key])}</span></li>`).join('');
+  return `<div class="bar">${bar}</div><ul>${rows}<li class="row"><b>Total</b><b class="num">${money(r.total)}</b></li></ul>`;
 }
 
 function travellersHtml(r) {
-  return r.perTraveller.map((p) => `<li class="row"><span>${p.kind === 'adult' ? '🧑' : p.kind === 'infant' ? '👶' : '🧒'} ${esc(p.label)}</span><span class="num">${eur.format(p.total)}</span></li>`).join('');
+  return r.perTraveller.map((p) => `<li class="row"><span>${p.kind === 'adult' ? '🧑' : p.kind === 'infant' ? '👶' : '🧒'} ${esc(p.label)}</span><span class="num">${money(p.total)}</span></li>`).join('');
 }
 
 function wireCard(r) {
@@ -579,11 +673,11 @@ function wireCard(r) {
       r.total = Object.values(r.breakdown).reduce((a, b) => a + b, 0);
       r.perPerson = Math.round(r.total / r.perTraveller.length);
       r.perAdult = r.perTraveller.find((p) => p.kind === 'adult').total;
-      $('[data-total]', card).textContent = eur.format(r.total);
-      $('[data-pp]', card).textContent = eur.format(r.perPerson);
-      $('[data-adult]', card).textContent = eur.format(r.perAdult);
+      $('[data-total]', card).textContent = money(r.total);
+      $('[data-pp]', card).textContent = money(r.perPerson);
+      $('[data-adult]', card).textContent = money(r.perAdult);
       const kids = $('[data-kids]', card);
-      if (kids) kids.textContent = eur.format(r.perTraveller.filter((p) => p.kind !== 'adult').reduce((s, k) => s + k.total, 0));
+      if (kids) kids.textContent = money(r.perTraveller.filter((p) => p.kind !== 'adult').reduce((s, k) => s + k.total, 0));
       $('[data-breakdown]', card).innerHTML = breakdownHtml(r);
       $('[data-travellers]', card).innerHTML = travellersHtml(r);
     }),

@@ -64,6 +64,14 @@ npm run preview  # serves dist/ on http://localhost:4322
      local passes and tips);
    - links to live flight, train, hotel and tour searches for your dates and party.
 
+## Currency
+
+Pick **€ EUR, $ USD or ₹ INR** in the top bar. The first visit picks one from the device's time
+zone (India → INR, the Americas → USD, elsewhere EUR) and remembers your choice. Prices are
+worked out in EUR and converted with the European Central Bank's daily rates
+(<https://frankfurter.dev>, cached for 12 hours), with built-in rates as an offline fallback. The
+maximum budget you type is in the chosen currency; switching currency converts it.
+
 ## How costs are worked out
 
 Prices are **estimates in EUR**, not live quotes. They come from typical prices per destination in
