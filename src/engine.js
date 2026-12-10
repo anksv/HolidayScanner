@@ -1,0 +1,525 @@
+// The planning engine: turns a trip request into ranked destinations with a full budget.
+// Pure functions only, so it is easy to test and to swap the estimated prices for live
+// provider data later (see README, "Live prices").
+
+import { DESTINATIONS, REGIONS } from './data/destinations.js';
+import { ORIGINS } from './data/origins.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PEAK_HOLIDAY_MONTHS = [7, 8, 12];
+const MAX_RESULTS = 15;
+
+// Price levels per travel style, applied to the "comfort" base prices in the catalogue.
+export const STYLES = {
+  budget: { label: 'Budget', hotel: 0.55, food: 0.6, flight: 0.85, extras: 10, stay: 'guesthouse / budget hotel' },
+  comfort: { label: 'Comfort', hotel: 1, food: 1, flight: 1, extras: 25, stay: 'mid-range hotel' },
+  luxury: { label: 'Luxury', hotel: 2.4, food: 2, flight: 1.8, extras: 70, stay: 'resort / 5-star hotel' },
+};
+
+// What each kind of traveller pays relative to an adult. Teens are charged as adults by most
+// airlines and hotels; under-2s fly on a lap ticket and eat and sleep for free.
+const TRAVELLER_FACTORS = {
+  adult: { flight: 1, train: 1, food: 1, transport: 1, excursion: 1, extras: 1 },
+  teen: { flight: 1, train: 1, food: 1, transport: 1, excursion: 1, extras: 0.75 },
+  child: { flight: 0.75, train: 0.5, food: 0.6, transport: 0.5, excursion: 0.5, extras: 0.5 },
+  infant: { flight: 0.1, train: 0, food: 0, transport: 0, excursion: 0, extras: 0 },
+};
+const CHILD_BED_SUPPLEMENT = 0.15; // share of the room rate for a child needing an extra bed
+
+export function travellerKind(age) {
+  if (age === undefined || age === null) return 'adult';
+  if (age < 2) return 'infant';
+  if (age < 12) return 'child';
+  return 'teen';
+}
+
+export function distanceKm(a, b) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+// Round-trip economy fare for one adult, before season and style adjustments.
+export function baseFlightFare(km) {
+  if (km < 800) return 90 + 0.1 * km;
+  if (km < 2000) return 80 + 0.09 * km;
+  if (km < 5000) return 150 + 0.075 * km;
+  return 250 + 0.06 * km;
+}
+
+export function flightHours(km) {
+  const stops = km > 6500 ? 2 : 0; // long-haul to Asia usually means a connection
+  return km / 750 + 0.75 + stops;
+}
+
+function round(n) {
+  return Math.round(n);
+}
+
+function isoDate(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+function parseDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? '');
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+// Resolve the requested dates into a concrete trip window.
+export function resolveTrip(dates, today) {
+  const todayUtc = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+  if (dates?.mode === 'exact') {
+    const start = parseDate(dates.start);
+    const end = parseDate(dates.end);
+    if (!start || !end) throw new InputError('Pick a valid start and end date.');
+    if (end <= start) throw new InputError('The return date must be after the departure date.');
+    if (start < todayUtc) throw new InputError('The departure date is in the past.');
+    const nights = Math.round((end - start) / DAY_MS);
+    if (nights > 60) throw new InputError('Trips longer than 60 nights are not supported.');
+    return { start, end, nights, days: nights + 1, month: start.getUTCMonth() + 1, flexible: false };
+  }
+  const month = Number(dates?.month);
+  const days = Number(dates?.days);
+  if (!Number.isInteger(month) || month < 1 || month > 12) throw new InputError('Pick a month.');
+  if (!Number.isInteger(days) || days < 2 || days > 60) throw new InputError('A trip needs between 2 and 60 days.');
+  // The next occurrence of that month, departing on the 10th as a representative date.
+  let year = todayUtc.getUTCFullYear();
+  let start = new Date(Date.UTC(year, month - 1, 10));
+  if (start <= todayUtc) start = new Date(Date.UTC(++year, month - 1, 10));
+  const nights = days - 1;
+  const end = new Date(start.getTime() + nights * DAY_MS);
+  return { start, end, nights, days, month, flexible: true };
+}
+
+export class InputError extends Error {}
+
+function normalise(s) {
+  return String(s ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+// Does a free-text "visited" entry name this destination's city?
+function visitedCity(entry, dest) {
+  const e = normalise(entry);
+  if (!e) return false;
+  const cityWords = normalise(dest.city)
+    .split(/[^a-z]+/)
+    .filter((w) => w.length > 2);
+  return e === dest.id || cityWords.some((w) => e === w || e.split(/[^a-z]+/).includes(w));
+}
+
+function visitedCountry(entry, dest) {
+  const e = normalise(entry);
+  return Boolean(e) && dest.country.split('/').some((c) => normalise(c) === e);
+}
+
+function seasonDemand(dest, month) {
+  let demand = dest.best.includes(month) ? 1.1 : dest.ok.includes(month) ? 1 : 0.85;
+  if (PEAK_HOLIDAY_MONTHS.includes(month) && (dest.best.includes(month) || dest.ok.includes(month))) demand *= 1.15;
+  return demand;
+}
+
+function leadTimeFactor(daysAhead) {
+  if (daysAhead < 14) return 1.3;
+  if (daysAhead < 30) return 1.15;
+  if (daysAhead <= 180) return 1;
+  return 1.05;
+}
+
+function expandTravellers(adults, childAges) {
+  const list = [];
+  for (let i = 0; i < adults; i++) list.push({ kind: 'adult', label: `Adult ${i + 1}` });
+  childAges.forEach((age, i) => list.push({ kind: travellerKind(age), age, label: `Child ${i + 1} (age ${age})` }));
+  return list;
+}
+
+function transportOptions(origin, dest, km, ctx) {
+  const options = [];
+  const style = STYLES[ctx.style];
+  const seasonal = ctx.demand * ctx.leadTime * ctx.weekendFactor;
+  const domestic = origin.country === dest.country ? 0.6 : 1;
+  const fare = baseFlightFare(km) * domestic * style.flight * seasonal;
+  const transfers = 25; // airport transfers at both ends, per paying traveller
+  const perTraveller = ctx.travellers.map((t) => {
+    const f = TRAVELLER_FACTORS[t.kind].flight;
+    return f === 0 ? 0 : fare * f + (t.kind === 'infant' ? 0 : transfers);
+  });
+  options.push({
+    mode: 'flight',
+    hours: Math.round(flightHours(km) * 10) / 10,
+    adultFare: round(fare),
+    perTraveller,
+    total: perTraveller.reduce((a, b) => a + b, 0),
+    note: km > 6500 ? 'Usually one stop' : 'Direct or one short stop',
+  });
+
+  const railKm = km * 1.25; // rail lines are not straight
+  const trainHours = railKm / 110 + 0.5;
+  if (origin.europe && dest.region === 'europe' && !dest.island && trainHours <= 14) {
+    const trainFare = 2 * (20 + 0.09 * railKm) * (0.85 + 0.15 * ctx.demand) * (ctx.style === 'luxury' ? 1.6 : 1);
+    const perTrav = ctx.travellers.map((t) => trainFare * TRAVELLER_FACTORS[t.kind].train);
+    options.push({
+      mode: 'train',
+      hours: Math.round(trainHours * 10) / 10,
+      adultFare: round(trainFare),
+      perTraveller: perTrav,
+      total: perTrav.reduce((a, b) => a + b, 0),
+      note: trainHours > 9 ? 'Long ride: consider a night train' : 'City centre to city centre',
+    });
+  }
+  return options;
+}
+
+function chooseTransport(options, preference) {
+  const flight = options.find((o) => o.mode === 'flight');
+  const train = options.find((o) => o.mode === 'train');
+  if (preference === 'flight' || !train) return flight;
+  if (preference === 'train') return train;
+  // "any": cheaper wins, but do not send people on a very long train ride to save a little.
+  if (train.hours > 10 && train.total > flight.total * 0.7) return flight;
+  return train.total <= flight.total ? train : flight;
+}
+
+function accommodation(dest, ctx) {
+  const style = STYLES[ctx.style];
+  const rate = dest.costs.hotel * style.hotel * ctx.demand;
+  const sleepers = ctx.travellers.filter((t) => t.kind === 'adult' || t.kind === 'teen').length;
+  const rooms = Math.max(1, Math.ceil(sleepers / 2));
+  let spareBeds = rooms * 2 - sleepers;
+  const perTraveller = ctx.travellers.map(() => 0);
+  const roomTotal = rate * rooms * ctx.nights;
+  ctx.travellers.forEach((t, i) => {
+    if (t.kind === 'adult' || t.kind === 'teen') perTraveller[i] = roomTotal / sleepers;
+  });
+  ctx.travellers.forEach((t, i) => {
+    if (t.kind !== 'child') return;
+    if (spareBeds > 0) {
+      spareBeds--;
+      return;
+    }
+    perTraveller[i] = rate * CHILD_BED_SUPPLEMENT * ctx.nights;
+  });
+  return { rooms, nightlyRate: round(rate), perTraveller, stay: style.stay };
+}
+
+function perDay(amount, factorKey, ctx) {
+  return ctx.travellers.map((t) => amount * TRAVELLER_FACTORS[t.kind][factorKey] * ctx.days);
+}
+
+const KIND_FOR_INTEREST = {
+  relaxing: ['relaxing'],
+  adventure: ['adventure'],
+  museums: ['culture'],
+  monuments: ['sightseeing', 'culture'],
+  famous: ['sightseeing'],
+  food: ['culture'],
+  nightlife: ['culture'],
+  hiddenGems: ['adventure', 'relaxing'],
+};
+
+function excursions(dest, ctx) {
+  const wanted = new Set(ctx.interests.flatMap((i) => KIND_FOR_INTEREST[i] ?? []));
+  const available = dest.excursions.filter((e) => !e.months || e.months.includes(ctx.month));
+  const suggestCount = Math.min(available.length, Math.max(1, Math.min(4, Math.round(ctx.days / 2.5))));
+  const ranked = available
+    .map((e, idx) => ({ e, idx, match: wanted.has(e.kind) ? 1 : 0 }))
+    .sort((a, b) => b.match - a.match || a.idx - b.idx);
+  return ranked.map(({ e }, rank) => {
+    const groupCost = ctx.travellers.reduce((sum, t) => sum + e.price * TRAVELLER_FACTORS[t.kind].excursion, 0);
+    return { name: e.name, kind: e.kind, hours: e.hours, pricePerAdult: e.price, groupCost: round(groupCost), suggested: rank < suggestCount };
+  });
+}
+
+function deals(dest, ctx, transport, stay, transportOptionsList) {
+  const out = [];
+  const flight = transportOptionsList.find((o) => o.mode === 'flight');
+  const train = transportOptionsList.find((o) => o.mode === 'train');
+  const weekday = ctx.trip.start.getUTCDay(); // 0 Sunday
+  if (transport.mode === 'flight' && [0, 5, 6].includes(weekday)) {
+    out.push({
+      title: 'Fly mid-week',
+      detail: 'Departing on a Tuesday or Wednesday instead of a weekend is usually cheaper.',
+      saving: round(flight.total * 0.08),
+    });
+  }
+  if (ctx.daysAhead >= 30 && ctx.daysAhead <= 180 && transport.mode === 'flight') {
+    out.push({ title: 'Good time to book', detail: `${ctx.daysAhead} days ahead is in the usual sweet spot for fares.`, saving: 0 });
+  } else if (ctx.daysAhead < 30) {
+    out.push({ title: 'Late booking', detail: 'Fares climb in the last weeks: book soon, or look at package deals.', saving: 0 });
+  }
+  if (dest.ok.includes(ctx.month) && !dest.best.includes(ctx.month) && !PEAK_HOLIDAY_MONTHS.includes(ctx.month)) {
+    out.push({ title: 'Shoulder season', detail: 'Hotels are noticeably cheaper than in the best months (already in the estimate).', saving: 0 });
+  }
+  if (!dest.best.includes(ctx.month) && !dest.ok.includes(ctx.month)) {
+    out.push({ title: 'Off-season prices', detail: 'Low demand means big discounts, but check what is open and the weather.', saving: 0 });
+  }
+  if (ctx.nights >= 7) {
+    out.push({
+      title: 'Weekly rate',
+      detail: 'Many hotels and resorts offer "stay 7, pay 6" or weekly apartment rates.',
+      saving: round(stay.nightlyRate * stay.rooms),
+    });
+  }
+  if (train && flight && transport.mode === 'flight' && train.total < flight.total) {
+    out.push({
+      title: 'Take the train',
+      detail: `The train (~${train.hours} h) would be cheaper than flying.`,
+      saving: round(flight.total - train.total),
+    });
+  }
+  if (ctx.travellers.some((t) => t.kind === 'child' || t.kind === 'infant')) {
+    out.push({ title: 'Kids stay free', detail: 'Search for family rooms: many hotels let under-12s stay free and some include kids’ meals.', saving: 0 });
+  }
+  for (const hint of dest.dealHints ?? []) out.push({ title: 'Local tip', detail: hint, saving: 0 });
+  return out;
+}
+
+function links(origin, dest, ctx, stay) {
+  const start = isoDate(ctx.trip.start);
+  const end = isoDate(ctx.trip.end);
+  const kids = ctx.travellers.filter((t) => t.kind !== 'adult');
+  const booking = new URL('https://www.booking.com/searchresults.html');
+  booking.searchParams.set('ss', `${dest.city.replace(/\s*\(.*\)/, '')}, ${dest.country}`);
+  booking.searchParams.set('checkin', start);
+  booking.searchParams.set('checkout', end);
+  booking.searchParams.set('group_adults', String(ctx.travellers.length - kids.length));
+  booking.searchParams.set('group_children', String(kids.length));
+  booking.searchParams.set('no_rooms', String(stay.rooms));
+  for (const k of kids) booking.searchParams.append('age', String(k.age));
+  const flights = new URL('https://www.google.com/travel/flights');
+  flights.searchParams.set('q', `Flights from ${origin.city} to ${dest.airport} on ${start} through ${end}`);
+  const tours = new URL('https://www.getyourguide.com/s/');
+  tours.searchParams.set('q', dest.city.replace(/\s*\(.*\)/, ''));
+  const train = new URL('https://www.google.com/search');
+  train.searchParams.set('q', `train tickets ${origin.city} to ${dest.city.replace(/\s*\(.*\)/, '')}`);
+  return { flights: flights.toString(), hotels: booking.toString(), tours: tours.toString(), train: train.toString() };
+}
+
+function validate(req) {
+  const origin = ORIGINS.find((o) => o.id === req.origin);
+  if (!origin) throw new InputError('Pick where you are travelling from.');
+  const adults = Number(req.adults);
+  if (!Number.isInteger(adults) || adults < 1 || adults > 9) throw new InputError('Between 1 and 9 adults can travel.');
+  const childAges = (req.childAges ?? []).map(Number);
+  if (childAges.length > 8 || childAges.some((a) => !Number.isInteger(a) || a < 0 || a > 17)) {
+    throw new InputError('Children must be between 0 and 17 years old (at most 8).');
+  }
+  const style = STYLES[req.style] ? req.style : 'comfort';
+  const transport = ['any', 'flight', 'train'].includes(req.transport) ? req.transport : 'any';
+  const maxBudget = req.maxBudgetPerPerson ? Number(req.maxBudgetPerPerson) : null;
+  return {
+    origin,
+    adults,
+    childAges,
+    style,
+    transport,
+    maxBudget: maxBudget && maxBudget > 0 ? maxBudget : null,
+    interests: Array.isArray(req.interests) ? req.interests : [],
+    landscapes: Array.isArray(req.landscapes) ? req.landscapes : [],
+    visited: (Array.isArray(req.visited) ? req.visited : []).map((v) => String(v)).filter((v) => v.trim()),
+    visitedMode: req.visitedMode === 'similar' ? 'similar' : 'different',
+    regions: Array.isArray(req.regions) ? req.regions.filter((r) => REGIONS.some((x) => x.id === r)) : [],
+  };
+}
+
+export function search(req, today = new Date()) {
+  const input = validate(req);
+  const trip = resolveTrip(req.dates, today);
+  const travellers = expandTravellers(input.adults, input.childAges);
+  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const daysAhead = Math.round((trip.start.getTime() - todayUtc) / DAY_MS);
+
+  // Landscapes of the places already seen, to steer towards something similar or different.
+  const seen = DESTINATIONS.filter((d) => input.visited.some((v) => visitedCity(v, d) || visitedCountry(v, d)));
+  const seenLandscapes = new Set(seen.flatMap((d) => d.landscapes));
+
+  const results = [];
+  let skippedVisited = 0;
+  for (const dest of DESTINATIONS) {
+    const km = distanceKm(input.origin, dest);
+    if (km < 150) continue; // that is home, not a holiday
+    if (input.regions.length && !input.regions.includes(dest.region)) continue;
+    // Never suggest a city or a country the traveller has already been to.
+    if (input.visited.some((v) => visitedCity(v, dest) || visitedCountry(v, dest))) {
+      skippedVisited++;
+      continue;
+    }
+    const month = trip.month;
+    const ctx = {
+      ...input,
+      trip,
+      month,
+      nights: trip.nights,
+      days: trip.days,
+      travellers,
+      daysAhead,
+      demand: seasonDemand(dest, month),
+      leadTime: leadTimeFactor(daysAhead),
+      weekendFactor: [0, 5, 6].includes(trip.start.getUTCDay()) ? 1.06 : 1,
+    };
+
+    const options = transportOptions(input.origin, dest, km, ctx);
+    const transport = chooseTransport(options, input.transport);
+    const stay = accommodation(dest, ctx);
+    const style = STYLES[input.style];
+    const food = perDay(dest.costs.food * style.food, 'food', ctx);
+    const local = perDay(dest.costs.transport, 'transport', ctx);
+    const extras = perDay(style.extras, 'extras', ctx);
+    const tours = excursions(dest, ctx);
+    const tourPerTraveller = travellers.map((t) =>
+      tours.filter((x) => x.suggested).reduce((s, x) => s + x.pricePerAdult * TRAVELLER_FACTORS[t.kind].excursion, 0),
+    );
+
+    const perTraveller = travellers.map((t, i) => {
+      const parts = {
+        transport: transport.perTraveller[i],
+        stay: stay.perTraveller[i],
+        food: food[i],
+        localTransport: local[i],
+        excursions: tourPerTraveller[i],
+        extras: extras[i],
+      };
+      const total = Object.values(parts).reduce((a, b) => a + b, 0);
+      return { label: t.label, kind: t.kind, age: t.age, total: round(total), parts: mapValues(parts, round) };
+    });
+    const sum = (key) => round(perTraveller.reduce((s, p) => s + p.parts[key], 0));
+    const breakdown = {
+      transport: sum('transport'),
+      stay: sum('stay'),
+      food: sum('food'),
+      localTransport: sum('localTransport'),
+      excursions: sum('excursions'),
+      extras: sum('extras'),
+    };
+    const total = Object.values(breakdown).reduce((a, b) => a + b, 0);
+    const perPerson = round(total / travellers.length);
+    const adultCost = perTraveller.find((p) => p.kind === 'adult').total;
+
+    // Scoring: 0..100, plus reasons that explain it.
+    const reasons = [];
+    let score = 0;
+    const landscapeHits = dest.landscapes.filter((l) => input.landscapes.includes(l));
+    if (input.landscapes.length === 0) score += 20;
+    else if (landscapeHits.length) {
+      score += 30;
+      reasons.push(`Matches: ${landscapeHits.join(', ')}`);
+    }
+    if (input.interests.length) {
+      const avg = input.interests.reduce((s, i) => s + (dest.interests[i] ?? 0), 0) / (3 * input.interests.length);
+      score += 30 * avg;
+      const strong = input.interests.filter((i) => (dest.interests[i] ?? 0) >= 3);
+      if (strong.length) reasons.push(`Strong for ${strong.map((s) => INTEREST_WORDS[s] ?? s).join(', ')}`);
+    } else score += 15;
+    let season;
+    if (dest.best.includes(month)) {
+      season = 'best';
+      score += 25;
+      reasons.push(`${MONTHS[month - 1]} is one of the best months to go`);
+    } else if (dest.ok.includes(month)) {
+      season = 'ok';
+      score += 15;
+    } else {
+      season = 'off';
+      score += 3;
+    }
+    const festivals = dest.festivals.filter((f) => f.months.includes(month));
+    if (festivals.length) {
+      score += 5;
+      reasons.push(`Festival: ${festivals[0].name}`);
+    }
+    // A long-haul flight eats too much of a short trip.
+    const oneWayHours = options.find((o) => o.mode === 'flight').hours;
+    if (oneWayHours > 7 && trip.days < 7) score -= 15;
+    else if (oneWayHours > 10 && trip.days < 10) score -= 8;
+    let overBudget = false;
+    if (input.maxBudget) {
+      if (perPerson <= input.maxBudget) {
+        score += 10;
+        reasons.push('Within your budget');
+      } else {
+        overBudget = true;
+        score -= Math.min(30, ((perPerson - input.maxBudget) / input.maxBudget) * 40);
+      }
+    } else score += 5;
+    if (seen.length) {
+      const shares = dest.landscapes.some((l) => seenLandscapes.has(l));
+      if (input.visitedMode === 'similar' && shares) {
+        score += 8;
+        reasons.push(`Similar to places you have been (${seen.map((s) => s.city).slice(0, 2).join(', ')})`);
+      }
+      if (input.visitedMode === 'different') {
+        if (!shares) {
+          score += 8;
+          reasons.push('Something different from your past trips');
+        }
+      }
+    }
+
+    results.push({
+      id: dest.id,
+      city: dest.city,
+      country: dest.country,
+      summary: dest.summary,
+      landscapes: dest.landscapes,
+      score: Math.max(0, Math.min(100, round(score))),
+      reasons,
+      season,
+      bestMonths: dest.best,
+      festivals,
+      distanceKm: round(km),
+      transport: { chosen: transport.mode, options: options.map(({ perTraveller: _p, ...o }) => ({ ...o, total: round(o.total) })) },
+      stay: { rooms: stay.rooms, nightlyRate: stay.nightlyRate, nights: trip.nights, kind: stay.stay },
+      excursions: tours,
+      breakdown,
+      perTraveller,
+      total,
+      perPerson,
+      perAdult: adultCost,
+      overBudget,
+      deals: deals(dest, ctx, transport, stay, options),
+      links: links(input.origin, dest, ctx, stay),
+    });
+  }
+
+  results.sort((a, b) => b.score - a.score || a.total - b.total);
+  return {
+    trip: {
+      start: isoDate(trip.start),
+      end: isoDate(trip.end),
+      nights: trip.nights,
+      days: trip.days,
+      month: trip.month,
+      flexible: trip.flexible,
+      origin: input.origin.city,
+      adults: input.adults,
+      children: input.childAges.length,
+      style: input.style,
+    },
+    skippedVisited,
+    results: results.slice(0, MAX_RESULTS),
+  };
+}
+
+function mapValues(obj, fn) {
+  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, fn(v)]));
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const INTEREST_WORDS = {
+  museums: 'museums',
+  nightlife: 'nightlife',
+  monuments: 'monuments',
+  famous: 'famous sights',
+  hiddenGems: 'hidden gems',
+  food: 'food',
+  shopping: 'shopping',
+  relaxing: 'relaxing',
+  adventure: 'adventure',
+};

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HolidayScanner</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧭</text></svg>" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <h1>HolidayScanner</h1>
+        <p>Tell us when, who and what you love. We find where to go, when it shines, and what it costs per person.</p>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <form id="planner" novalidate>
+        <section class="card">
+          <h2><span class="step">1</span> When and who</h2>
+
+          <div class="grid two">
+            <label class="field">
+              <span>Travelling from</span>
+              <select id="origin" required></select>
+            </label>
+            <div class="field">
+              <span>Dates</span>
+              <div class="segmented" role="radiogroup" aria-label="Date mode">
+                <label><input type="radio" name="dateMode" value="exact" checked /> Exact dates</label>
+                <label><input type="radio" name="dateMode" value="flexible" /> Flexible month</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid two" id="exactDates">
+            <label class="field"><span>Departure</span><input type="date" id="start" /></label>
+            <label class="field"><span>Return</span><input type="date" id="end" /></label>
+          </div>
+          <div class="grid two" id="flexDates" hidden>
+            <label class="field"><span>Month</span><select id="month"></select></label>
+            <label class="field"><span>How many days</span><input type="number" id="days" min="2" max="60" value="7" /></label>
+          </div>
+          <p class="hint" id="tripLength"></p>
+
+          <div class="grid two">
+            <div class="field">
+              <span>Adults</span>
+              <div class="stepper">
+                <button type="button" data-step="adults" data-delta="-1" aria-label="One adult fewer">−</button>
+                <output id="adults">2</output>
+                <button type="button" data-step="adults" data-delta="1" aria-label="One adult more">+</button>
+              </div>
+            </div>
+            <div class="field">
+              <span>Children (0–17)</span>
+              <div class="stepper">
+                <button type="button" data-step="children" data-delta="-1" aria-label="One child fewer">−</button>
+                <output id="children">0</output>
+                <button type="button" data-step="children" data-delta="1" aria-label="One child more">+</button>
+              </div>
+            </div>
+          </div>
+          <div id="childAges" class="ages"></div>
+        </section>
+
+        <section class="card">
+          <h2><span class="step">2</span> What you like</h2>
+
+          <div class="field">
+            <span>Places you have already visited <small>(cities or countries — these are never suggested)</small></span>
+            <div class="tags" id="visitedTags">
+              <input id="visitedInput" list="knownPlaces" placeholder="e.g. Paris, Italy — press Enter" />
+            </div>
+            <datalist id="knownPlaces"></datalist>
+            <div class="segmented small" role="radiogroup" aria-label="Use visited places to">
+              <label><input type="radio" name="visitedMode" value="different" checked /> Show me something new</label>
+              <label><input type="radio" name="visitedMode" value="similar" /> More like those</label>
+            </div>
+          </div>
+
+          <div class="field">
+            <span>Where in the world <small>(none picked = anywhere)</small></span>
+            <div class="chips" id="regions"></div>
+          </div>
+
+          <div class="field">
+            <span>Kind of place</span>
+            <div class="chips" id="landscapes"></div>
+          </div>
+
+          <div class="field">
+            <span>You enjoy</span>
+            <div class="chips" id="interests"></div>
+          </div>
+
+          <div class="grid three">
+            <div class="field">
+              <span>Travel style</span>
+              <div class="segmented" id="styles" role="radiogroup" aria-label="Travel style"></div>
+            </div>
+            <div class="field">
+              <span>Get there by</span>
+              <div class="segmented" role="radiogroup" aria-label="Transport">
+                <label><input type="radio" name="transport" value="any" checked /> Cheapest</label>
+                <label><input type="radio" name="transport" value="flight" /> Flight</label>
+                <label><input type="radio" name="transport" value="train" /> Train</label>
+              </div>
+            </div>
+            <label class="field">
+              <span>Max budget per person <small>(EUR, optional)</small></span>
+              <input type="number" id="maxBudget" min="0" step="50" placeholder="e.g. 1500" />
+            </label>
+          </div>
+        </section>
+
+        <div class="actions">
+          <p class="error" id="formError" role="alert"></p>
+          <button type="submit" class="primary" id="submit">Find my holiday</button>
+        </div>
+      </form>
+
+      <section id="results" aria-live="polite"></section>
+    </main>
+
+    <footer class="wrap foot">
+      Prices are estimates from typical fares and rates for the season, not live quotes. Use the links on each result to
+      check current deals.
+    </footer>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
