@@ -160,3 +160,32 @@ test('a time zone suggests a home city', async () => {
   assert.equal(originForTimeZone('Asia/Kolkata').country, 'India');
   assert.equal(originForTimeZone('Mars/Olympus'), null);
 });
+
+test('every destination has 12 months of weather', async () => {
+  const { DESTINATIONS } = await import('../src/data/destinations.js');
+  const { CLIMATE } = await import('../src/data/climate.js');
+  for (const d of DESTINATIONS) {
+    const months = CLIMATE[d.id];
+    assert.ok(months?.length === 12, `${d.id}: missing climate`);
+    for (const [high, low, rain, mm] of months) {
+      assert.ok(high >= low && high > -40 && high < 50 && rain >= 0 && rain <= 100 && mm >= 0, `${d.id}: odd climate`);
+    }
+  }
+});
+
+test('rain and cold push beach places down', () => {
+  const { results } = search({ ...base, landscapes: ['beach'], dates: { mode: 'flexible', month: 7, days: 7 } }, TODAY);
+  const rank = (id) => results.findIndex((r) => r.id === id);
+  // Lofoten in July: ~13 °C and rain most days. Gozo: ~28 °C and almost dry.
+  assert.ok(rank('gozo') < rank('lofoten'));
+  assert.ok(results.slice(0, 5).every((r) => r.weather.rainChance < 40 && r.weather.high >= 22), JSON.stringify(results.slice(0, 5).map((r) => [r.id, r.weather])));
+});
+
+test('weather fit: dry and warm helps a beach trip, cold rain hurts it', async () => {
+  const { weatherFit } = await import('../src/engine.js');
+  const beach = { landscapes: ['beach'] };
+  const good = weatherFit({ high: 29, low: 22, rainChance: 5, rainMm: 10 }, beach, ['beach'], 'best');
+  const bad = weatherFit({ high: 14, low: 9, rainChance: 70, rainMm: 200 }, beach, ['beach'], 'ok');
+  assert.ok(good.delta > 0 && bad.delta < -30);
+  assert.match(good.reason, /Sunny and dry/);
+});

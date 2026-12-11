@@ -64,6 +64,18 @@ npm run preview  # serves dist/ on http://localhost:4322
      local passes and tips);
    - links to live flight, train, hotel and tour searches for your dates and party.
 
+## Weather
+
+Every result shows the typical weather for the travel month — average daily high / low and the
+chance of rain (share of days with 1 mm or more) — and the ranking uses it: frequent rain, a
+cold beach or extreme heat push a place down; dry, warm beach weather pushes it up. The numbers
+are monthly averages of real daily weather in 2024–2025 from Open-Meteo's historical archive,
+stored in `src/data/climate.js`, so they show instantly and offline. After adding destinations:
+
+```shell
+node scripts/climate.js   # fetches only the places missing from climate.js
+```
+
 ## Currency
 
 Pick **€ EUR, $ USD or ₹ INR** in the top bar. The first visit picks one from the device's time
@@ -95,6 +107,7 @@ scripts/build.js          builds the static site into dist/ for GitHub Pages
 .github/workflows/        GitHub Pages deployment
 src/engine.js             ranking and budget calculation (pure functions, runs in the browser)
 src/data/destinations.js  hand-written core destinations, regions, interests, landscapes
+src/data/climate.js       typical monthly weather per destination (generated)
 src/data/place.js         the compact entry format (place()) used by the files below
 src/data/world.js         world highlights
 src/data/europe.js        more of Europe and the Mediterranean islands (Cyprus, Sicily, Ibiza, ...)
