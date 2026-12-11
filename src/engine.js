@@ -4,6 +4,7 @@
 
 import { DESTINATIONS, REGIONS } from './data/destinations.js';
 import { ORIGINS } from './data/origins.js';
+import { CLIMATE } from './data/climate.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PEAK_HOLIDAY_MONTHS = [7, 8, 12];
@@ -470,6 +471,12 @@ export function search(req, today = new Date()) {
       score += 5;
       reasons.push(`Festival: ${festivals[0].name}`);
     }
+    // Real weather for that month: rain and temperature move the score.
+    const weather = typicalWeather(dest, month);
+    const wx = weatherFit(weather, dest, input.landscapes, season);
+    score += wx.delta;
+    if (wx.reason) reasons.push(wx.reason);
+
     // A long-haul flight eats too much of a short trip.
     const oneWayHours = options.find((o) => o.mode === 'flight').hours;
     if (oneWayHours > 7 && trip.days < 7) score -= 15;
@@ -505,11 +512,14 @@ export function search(req, today = new Date()) {
       summary: dest.summary,
       landscapes: dest.landscapes,
       region: dest.region,
+      lat: dest.lat,
+      lon: dest.lon,
       score: Math.max(0, Math.min(100, round(score))),
       reasons,
       season,
       bestMonths: dest.best,
       festivals,
+      weather,
       distanceKm: round(km),
       transport: { chosen: transport.mode, options: options.map(({ perTraveller: _p, ...o }) => ({ ...o, total: round(o.total) })) },
       stay: { rooms: stay.rooms, nightlyRate: stay.nightlyRate, nights: trip.nights, kind: stay.stay },
@@ -545,6 +555,34 @@ export function search(req, today = new Date()) {
     matched: results.length,
     results: results.slice(0, input.limit),
   };
+}
+
+// Typical weather at a destination in a month, from src/data/climate.js (two years of daily data).
+export function typicalWeather(dest, month) {
+  const m = CLIMATE[dest.id]?.[month - 1];
+  return m ? { high: m[0], low: m[1], rainChance: m[2], rainMm: m[3] } : null;
+}
+
+// How much the weather helps or hurts this trip, in score points (roughly -35..+8).
+// Beach and island trips want warmth; any trip suffers from frequent rain or extreme heat.
+// Cold is fine for a winter-sports place in its best months (the season data says so).
+export function weatherFit(w, dest, wantedLandscapes, season) {
+  if (!w) return { delta: 0 };
+  let delta = 0;
+  const beachTrip = wantedLandscapes.some((l) => l === 'beach' || l === 'island') || (wantedLandscapes.length === 0 && dest.landscapes.includes('beach'));
+  if (w.rainChance > 25) delta -= Math.min(20, (w.rainChance - 25) * 0.45);
+  else if (w.rainChance <= 10) delta += 4;
+  if (beachTrip) {
+    if (w.high < 24) delta -= Math.min(20, (24 - w.high) * 2.5);
+    else if (w.high >= 26 && w.high <= 33) delta += 4;
+  } else if (w.high >= 14 && w.high <= 28) delta += 3;
+  else if (w.high < 5 && season !== 'best') delta -= Math.min(12, (5 - w.high) * 1.5);
+  if (w.high > 35) delta -= Math.min(15, (w.high - 35) * 3);
+
+  let reason;
+  if (w.rainChance <= 15 && w.high >= 22 && w.high <= 33) reason = `Sunny and dry: about ${w.high}°C`;
+  else if (w.rainChance <= 15 && w.high >= 12 && w.high < 22 && !beachTrip) reason = `Mild and dry: about ${w.high}°C`;
+  return { delta, reason };
 }
 
 function mapValues(obj, fn) {

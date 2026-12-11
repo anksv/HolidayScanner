@@ -530,6 +530,7 @@ function renderResults() {
     renderResults();
   });
   list.slice(0, state.shown).forEach(wireCard);
+  list.slice(0, state.shown).forEach((r, i) => setTimeout(() => showWeather(r, trip.month), i * 150));
 }
 
 function seasonPill(r, month) {
@@ -558,6 +559,7 @@ function resultCard(r, i, trip) {
           <span class="rank">#${i + 1} · ${ICONS[r.region] ?? ''} ${esc(REGIONS.find((x) => x.id === r.region)?.label ?? '')}</span>
           <h3>${esc(r.city)}</h3>
           <div class="where">${esc(r.country)}</div>
+          <div class="wx" data-wx="${r.id}">🌡️ Checking the weather…</div>
         </div>
       </div>
       <div class="ring" style="--p:${r.score}" title="How well it matches"><span>${r.score}<small>match</small></span></div>
@@ -682,6 +684,85 @@ function wireCard(r) {
       $('[data-travellers]', card).innerHTML = travellersHtml(r);
     }),
   );
+}
+
+// ---------- weather ----------
+// Typical weather for the travel month: last year's real daily values for that month at the
+// destination, from Open-Meteo's historical archive (free, no key; only coordinates are sent).
+const weatherCache = new Map();
+
+function weatherYear(month) {
+  const now = new Date();
+  // Use the most recent complete occurrence of that month.
+  return month < now.getMonth() + 1 ? now.getFullYear() : now.getFullYear() - 1;
+}
+
+async function fetchWeather(r, month) {
+  const key = `holidayscanner.wx.${r.id}.${month}`;
+  if (weatherCache.has(key)) return weatherCache.get(key);
+  const cached = store(key);
+  if (cached) {
+    try {
+      const v = JSON.parse(cached);
+      weatherCache.set(key, v);
+      return v;
+    } catch {
+      /* refetch */
+    }
+  }
+  const year = weatherYear(month);
+  const mm = String(month).padStart(2, '0');
+  const lastDay = new Date(year, month, 0).getDate();
+  const url = new URL('https://archive-api.open-meteo.com/v1/archive');
+  url.search = new URLSearchParams({
+    latitude: r.lat,
+    longitude: r.lon,
+    start_date: `${year}-${mm}-01`,
+    end_date: `${year}-${mm}-${lastDay}`,
+    daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum',
+    timezone: 'auto',
+  });
+  // The free service throttles bursts: retry a couple of times with a growing pause.
+  let res;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    res = await fetch(url).catch(() => null);
+    if (res?.ok) break;
+    await new Promise((ok) => setTimeout(ok, 800 * (attempt + 1)));
+  }
+  if (!res?.ok) throw new Error('weather unavailable');
+  const { daily } = await res.json();
+  const avg = (a) => a.filter((x) => x != null).reduce((s, x, _, arr) => s + x / arr.length, 0);
+  const rain = daily.precipitation_sum.filter((x) => x != null);
+  const v = {
+    high: Math.round(avg(daily.temperature_2m_max)),
+    low: Math.round(avg(daily.temperature_2m_min)),
+    rainChance: Math.round((rain.filter((x) => x >= 1).length / rain.length) * 100),
+    rainMm: Math.round(rain.reduce((s, x) => s + x, 0)),
+    year,
+  };
+  weatherCache.set(key, v);
+  store(key, JSON.stringify(v));
+  return v;
+}
+
+function weatherText(w) {
+  const f = (c) => Math.round((c * 9) / 5 + 32);
+  const temp = state.currency === 'USD' ? `${f(w.high)}° / ${f(w.low)}°F` : `${w.high}° / ${w.low}°C`;
+  const sky = w.rainChance >= 50 ? '🌧️' : w.rainChance >= 25 ? '🌦️' : w.high >= 18 ? '☀️' : '⛅';
+  const cold = w.high <= 5 ? ' 🥶' : '';
+  return `${sky} ${temp}${cold} · ☔ ${w.rainChance}% chance of rain`;
+}
+
+async function showWeather(r, month) {
+  const el = $(`[data-wx="${r.id}"]`);
+  if (!el) return;
+  try {
+    const w = await fetchWeather(r, month);
+    el.textContent = weatherText(w);
+    el.title = `Average daily high / low and share of days with rain (1 mm or more) in ${MONTHS[month - 1]} ${w.year}, about ${w.rainMm} mm in the month.`;
+  } catch {
+    el.textContent = '';
+  }
 }
 
 // ---------- theme, install, offline ----------
