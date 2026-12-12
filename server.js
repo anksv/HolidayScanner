@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { search, InputError, STYLES } from './src/engine.js';
 import { ORIGINS } from './src/data/origins.js';
 import { DESTINATIONS, INTERESTS, LANDSCAPES, REGIONS } from './src/data/destinations.js';
+import { DE_PLACES, DE_NAMES } from './src/data/de-places.js';
 
 const PORT = Number(process.env.PORT) || 4321;
 const SERVE_DIR = process.env.SERVE_DIR;
@@ -76,7 +77,7 @@ const server = createServer(async (req, res) => {
     }
     if (pathname === '/api/search' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
-      return sendJson(res, 200, search(body));
+      return sendJson(res, 200, search(body, new Date(), { places: DE_PLACES, names: DE_NAMES }));
     }
     if (pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'Unknown endpoint' });
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });

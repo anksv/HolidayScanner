@@ -189,3 +189,40 @@ test('weather fit: dry and warm helps a beach trip, cold rain hurts it', async (
   assert.ok(good.delta > 0 && bad.delta < -30);
   assert.match(good.reason, /Sunny and dry/);
 });
+
+test('German: engine text, destination texts and German place names for visited', async () => {
+  const { DE_PLACES, DE_NAMES } = await import('../src/data/de-places.js');
+  const texts = { places: DE_PLACES, names: DE_NAMES };
+  const req = { ...base, lang: 'de', landscapes: ['beach'], dates: { mode: 'flexible', month: 7, days: 7 } };
+  const { results, trip } = search(req, TODAY, texts);
+  const lisbon = search({ ...req, landscapes: ['city'], regions: ['europe'] }, TODAY, texts).results.find((r) => r.id === 'lisbon');
+  assert.equal(lisbon.city, 'Lissabon');
+  assert.equal(lisbon.country, 'Portugal');
+  assert.match(results[0].deals.map((d) => d.title).join(' '), /Wochenpreis|Tipp vor Ort/);
+  assert.match(results[0].transport.options[0].note, /ab /);
+  assert.equal(trip.departureHub, 'Berlin');
+  // "Italien" hides Italian places just like "Italy".
+  const it = search({ ...req, visited: ['Italien'] }, TODAY, texts);
+  assert.ok(it.skippedVisited > 0 && it.results.every((r) => r.country !== 'Italien'));
+  // English stays English even when texts are passed.
+  assert.equal(search({ ...req, lang: 'en', landscapes: ['city'], regions: ['europe'] }, TODAY, texts).results.find((r) => r.id === 'lisbon').city, 'Lisbon');
+});
+
+test('German errors and complete translations', async () => {
+  const { keysOf } = await import('../src/i18n.js');
+  const missing = keysOf('en').filter((k) => !keysOf('de').includes(k));
+  assert.deepEqual(missing, []);
+  assert.throws(() => search({ ...base, lang: 'de', childAges: [19] }, TODAY), /Kinder müssen/);
+});
+
+test('every destination has German texts of the same shape', async () => {
+  const { DESTINATIONS } = await import('../src/data/destinations.js');
+  const { DE_PLACES, DE_NAMES } = await import('../src/data/de-places.js');
+  for (const d of DESTINATIONS) {
+    const x = DE_PLACES[d.id];
+    assert.ok(x?.summary && x.city, `${d.id}: no German text`);
+    assert.equal(x.festivals.length, d.festivals.length, d.id);
+    assert.equal(x.excursions.length, d.excursions.length, d.id);
+    for (const c of d.country.split(' / ')) assert.ok(DE_NAMES[c], `${c}: no German name`);
+  }
+});

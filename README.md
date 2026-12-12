@@ -1,7 +1,11 @@
 # HolidayScanner
 
 Find a holiday that fits **when** you can go, **who** is travelling and **what** you enjoy, then see
-what it costs per person, with kids priced properly.
+what it costs per person, with kids priced properly. 202 destinations in 88 countries, in
+**English and German**, with prices in **EUR, USD or INR**.
+
+**Live site:** <https://anksv.github.io/HolidayScanner/> (after the one-time GitHub Pages setup
+below).
 
 ```shell
 npm start
@@ -10,23 +14,57 @@ npm start
 This opens <http://localhost:4321> in your browser. No dependencies to install, only Node.js 20 or
 newer.
 
-Everything runs in the browser, so the same page also works as a static site on **GitHub Pages**
-and as an **installable app on Android and iPhone** that keeps working offline.
+Everything runs in the browser, so the same page works on a computer, in any phone browser, as a
+static site on GitHub Pages, and as an **installable app on Android and iPhone** that keeps working
+offline.
 
-## Use it on your phone
+## On phones and as an app
 
-Once GitHub Pages is on (below), open <https://anksv.github.io/HolidayScanner/> on the phone:
+The layout is built for phones first: one column, large touch targets, a sticky **Find my holiday**
+bar at the bottom, and room for the notch and home indicator on iPhones. It works in Chrome,
+Safari, Firefox, Samsung Internet and Edge.
 
-- **Android (Chrome):** tap **Install app** in the top bar, or menu ⋮ → *Install app*.
-- **iPhone / iPad (Safari):** tap **Share** → *Add to Home Screen*. The page shows this hint once.
+To install it as an app, open the site on the device:
 
-It then opens full screen from its own icon, and works without a connection.
+| Device | How |
+| --- | --- |
+| **Android** (Chrome, Edge, Samsung Internet) | Tap **Install app** in the top bar, or menu ⋮ → *Install app* / *Add to Home screen*. |
+| **iPhone / iPad** (Safari) | Tap **Share** ⎋ → *Add to Home Screen*. The page shows this hint once. |
+| **Computer** (Chrome, Edge) | Click the install icon in the address bar. |
+
+The page also explains this under **Use it as an app** at the bottom. Once installed, it opens full
+screen from its own icon and works **offline**: the search, prices and weather are all built in;
+only the live exchange rates need a connection (built-in rates are used otherwise).
+
+The installed app updates itself: each time it is opened online it fetches the latest version. When
+you change a file the app caches, bump `VERSION` in `public/sw.js`.
+
+There is no App Store or Play Store version. The installed web app does the same job without a
+store account or review. If store listings are wanted later, the same files can be wrapped with
+Capacitor (iOS and Android) or a Trusted Web Activity (Android).
+
+## Languages
+
+Pick **EN** or **DE** in the top bar. The first visit follows the browser's preferred language
+(German → German, anything else → English) and remembers the choice. Everything is translated: the
+page, the reasons and deals the planner writes, error messages, and every destination's
+description, festivals, tours and tips. Places you have already visited can be typed in either
+language (*Italien* hides Italy just like *Italy*). Numbers, prices and dates follow the language
+(`1.205 €` in German, `€1,205` in English).
+
+- Page and planner text: `src/i18n.js` (one dictionary per language; a test checks German has every
+  English key).
+- Destination texts in German: `src/data/de-places.js` (about 90 KB, loaded only when German is
+  picked).
 
 ## GitHub Pages
 
 `.github/workflows/pages.yml` tests, builds and deploys the site on every push to `main`.
-One-time setup in the repository: **Settings → Pages → Build and deployment → Source: GitHub
-Actions**. The first push to `main` after that publishes <https://anksv.github.io/HolidayScanner/>.
+
+One-time setup in the repository, **needed before the first deploy works**: **Settings → Pages →
+Build and deployment → Source: GitHub Actions**. Without it the workflow fails at
+`configure-pages` with *"Get Pages site failed"*. After switching it on, re-run the latest workflow
+(Actions → *Deploy to GitHub Pages* → *Run workflow*), or push again.
 
 To try the exact build locally:
 
@@ -54,6 +92,7 @@ npm run preview  # serves dist/ on http://localhost:4322
    - Travel style (budget, comfort, luxury), flight or train, and an optional maximum budget per
      person.
 4. **Results**, ranked by how well each destination matches, each with:
+   - the typical weather for your month: high / low temperature and chance of rain;
    - whether your month is the best, a fine or an off-season time to go, and the best months;
    - festivals happening while you are there;
    - the whole-trip cost, average per person, per adult and for the children;
@@ -64,17 +103,16 @@ npm run preview  # serves dist/ on http://localhost:4322
      local passes and tips);
    - links to live flight, train, hotel and tour searches for your dates and party.
 
+   Sort by best match, lowest total, lowest per person, shortest journey or driest weather.
+
 ## Weather
 
 Every result shows the typical weather for the travel month — average daily high / low and the
 chance of rain (share of days with 1 mm or more) — and the ranking uses it: frequent rain, a
 cold beach or extreme heat push a place down; dry, warm beach weather pushes it up. The numbers
 are monthly averages of real daily weather in 2024–2025 from Open-Meteo's historical archive,
-stored in `src/data/climate.js`, so they show instantly and offline. After adding destinations:
-
-```shell
-node scripts/climate.js   # fetches only the places missing from climate.js
-```
+stored in `src/data/climate.js`, so they show instantly and offline. Temperatures are in °F when
+USD is picked.
 
 ## Currency
 
@@ -104,10 +142,11 @@ The trip length drives the stay, food, local transport and extras, and how many 
 ```
 server.js                 zero-dependency dev server (+ optional JSON API), opens the browser
 scripts/build.js          builds the static site into dist/ for GitHub Pages
+scripts/climate.js        downloads the weather data into src/data/climate.js
 .github/workflows/        GitHub Pages deployment
 src/engine.js             ranking and budget calculation (pure functions, runs in the browser)
+src/i18n.js               English and German text for the page and the engine
 src/data/destinations.js  hand-written core destinations, regions, interests, landscapes
-src/data/climate.js       typical monthly weather per destination (generated)
 src/data/place.js         the compact entry format (place()) used by the files below
 src/data/world.js         world highlights
 src/data/europe.js        more of Europe and the Mediterranean islands (Cyprus, Sicily, Ibiza, ...)
@@ -115,6 +154,8 @@ src/data/india.js         India, north to south and east to west
 src/data/americas.js      USA, Canada, Mexico, Central America, Caribbean, South America
 src/data/more.js          more of Asia, Africa, the Middle East and Oceania
 src/data/origins.js       home cities you can travel from
+src/data/climate.js       typical monthly weather per destination (generated)
+src/data/de-places.js     German destination texts and country / city names
 public/                   the web page (plain HTML, CSS and JavaScript)
 public/manifest.webmanifest, public/sw.js, public/icons/   installable app + offline support
 test/engine.test.js       tests, run with `npm test`
@@ -124,7 +165,8 @@ The page imports `src/engine.js` directly. The dev server also exposes the same 
 for a future native app or live-price backend:
 
 - `GET /api/meta` lists origins, regions, interests, landscapes, styles and known places.
-- `POST /api/search` takes the form as JSON and returns the trip plus ranked results.
+- `POST /api/search` takes the form as JSON (add `"lang": "de"` for German engine text) and returns
+  the trip plus ranked results.
 
 ## Commands
 
@@ -138,14 +180,16 @@ PORT=8080 npm start  # another port
 NO_OPEN=1 npm start  # do not open a browser
 ```
 
-When you change a file the installed app caches, bump `VERSION` in `public/sw.js` so phones pick
-up the new version.
-
 ## Adding a destination
 
-Add an entry to the matching file in `src/data/` with `place({ ... })`; the header of
-`src/data/place.js` explains each field. `npm test` checks every entry: unique id, airport code, coordinates, region, landscapes, months,
-festivals, costs and excursions.
+1. Add an entry to the matching file in `src/data/` with `place({ ... })`; the header of
+   `src/data/place.js` explains each field.
+2. Fetch its weather: `node scripts/climate.js` (only places missing from `climate.js`).
+3. Add its German texts to `src/data/de-places.js` under the same id (and the country's German name
+   in `DE_NAMES` if it is new).
+
+`npm test` checks every entry: unique id, airport code, coordinates, region, landscapes, months,
+festivals, costs, excursions, weather, and that the German texts match its shape.
 
 ## Next steps
 
@@ -153,5 +197,5 @@ festivals, costs and excursions.
   (`transportOptions`, `accommodation`) for calls to a provider such as Amadeus, Skyscanner or
   Booking.com. Those need API keys, which cannot live in a GitHub Pages site: put them behind a
   small serverless function and call it from the page.
-- Currency selector and home-currency conversion.
 - Exact festival dates per year instead of months.
+- Store listings (App Store / Play Store) by wrapping the web app, if wanted.

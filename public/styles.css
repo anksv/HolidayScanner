@@ -1111,6 +1111,31 @@ button.primary:disabled {
   }
 }
 
+.progress a i {
+  font-style: normal;
+}
+
+/* ---------- use it as an app ---------- */
+.get-app {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line, rgb(127 127 127 / 25%));
+  font-size: 14px;
+}
+.get-app h2 {
+  font-size: 17px;
+  margin: 0 0 8px;
+}
+.get-app ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.get-app p {
+  margin: 0;
+}
+
 .foot {
   color: var(--muted);
   font-size: 13px;
@@ -1133,6 +1158,23 @@ button.primary:disabled {
     padding-right: 26px;
   }
 }
+/* Phones: logo only, tighter pickers, so language, currency, theme and Install fit in one row. */
+@media (max-width: 480px) {
+  .brand span {
+    display: none;
+  }
+  .appbar-actions {
+    gap: 6px;
+  }
+  .currency-sel {
+    padding: 4px 24px 4px 10px;
+    background-position: right 8px center;
+  }
+  .pill-btn {
+    padding-inline: 10px;
+  }
+}
+
 @media (max-width: 520px) {
   .months {
     grid-template-columns: repeat(4, 1fr);

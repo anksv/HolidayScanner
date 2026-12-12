@@ -3,18 +3,18 @@
 import { search, resolveOrigin, STYLES } from './src/engine.js';
 import { DESTINATIONS, INTERESTS, LANDSCAPES, REGIONS } from './src/data/destinations.js';
 import { ORIGINS, originForTimeZone } from './src/data/origins.js';
+import { t, monthName } from './src/i18n.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const PARTS = [
-  { key: 'transport', label: 'Getting there', color: 'var(--c1)' },
-  { key: 'stay', label: 'Stay', color: 'var(--c2)' },
-  { key: 'food', label: 'Food', color: 'var(--c3)' },
-  { key: 'localTransport', label: 'Local transport', color: 'var(--c6)' },
-  { key: 'excursions', label: 'Tours & excursions', color: 'var(--c4)' },
-  { key: 'extras', label: 'Shopping & extras', color: 'var(--c5)' },
+  { key: 'transport', color: 'var(--c1)' },
+  { key: 'stay', color: 'var(--c2)' },
+  { key: 'food', color: 'var(--c3)' },
+  { key: 'localTransport', color: 'var(--c6)' },
+  { key: 'excursions', color: 'var(--c4)' },
+  { key: 'extras', color: 'var(--c5)' },
 ];
 const ICONS = {
   beach: '🏖️', mountains: '🏔️', city: '🏙️', island: '🏝️', lake: '🛶', countryside: '🌾', desert: '🏜️',
@@ -30,7 +30,61 @@ const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
 
 // Used until live rates load, and offline. Roughly the ECB rates of December 2026.
 const FALLBACK_RATES = { EUR: 1, USD: 1.09, INR: 100, date: null, live: false };
-const state = { currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
+const state = { lang: 'en', texts: null, hint: null, lastReq: null, currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
+// ---------- language ----------
+// English and German. Page and engine text come from src/i18n.js; German destination texts
+// (src/data/de-places.js, ~90 KB) load only when German is picked.
+const LANG_KEY = 'holidayscanner.lang';
+const L = (key, vars) => t(state.lang, key, vars);
+const monthOf = (m) => monthName(state.lang, m);
+const nameOf = (n) => state.texts?.names?.[n] ?? n;
+const countryOf = (c) => c.split(' / ').map(nameOf).join(' / ');
+const loadedTexts = {};
+
+async function loadTexts(lang) {
+  if (lang === 'en') return null;
+  loadedTexts[lang] ??= import('./src/data/de-places.js').then((m) => ({ places: m.DE_PLACES, names: m.DE_NAMES }));
+  return loadedTexts[lang];
+}
+
+function defaultLanguage() {
+  const saved = store(LANG_KEY);
+  if (saved === 'en' || saved === 'de') return saved;
+  // The browser's first choice decides; German speakers get German, everyone else English.
+  return /^de\b/i.test((navigator.languages ?? [])[0] ?? navigator.language ?? '') ? 'de' : 'en';
+}
+
+async function setLanguage(lang) {
+  state.lang = lang === 'de' ? 'de' : 'en';
+  state.texts = await loadTexts(state.lang);
+  store(LANG_KEY, state.lang);
+  $('#langSel').value = state.lang;
+  applyStaticText();
+  buildLists();
+  renderChildren();
+  syncDates();
+  if (state.hint) setHint(...state.hint);
+  const hereOpt = $('#origin option[value="HERE"]');
+  if (hereOpt && state.location) hereOpt.textContent = L('loc.option', { city: nameOf(state.location.hub), country: nameOf(state.location.country) });
+  $('#locateBtn').textContent = L(state.location ? 's1.relocate' : 's1.locate');
+  if (state.lastReq) runSearch(state.lastReq, { keepView: true });
+}
+
+function applyStaticText() {
+  document.documentElement.lang = state.lang;
+  $$('[data-i18n]').forEach((el) => (el.textContent = L(el.dataset.i18n)));
+  $$('[data-i18n-html]').forEach((el) => (el.innerHTML = L(el.dataset.i18nHtml)));
+  $$('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', L(el.dataset.i18nAria)));
+  $$('[data-i18n-ph]').forEach((el) => (el.placeholder = L(el.dataset.i18nPh)));
+  $$('[data-i18n-content]').forEach((el) => (el.content = L(el.dataset.i18nContent)));
+}
+
+// Hints that must follow a language change are set through here.
+function setHint(key, vars) {
+  state.hint = [key, vars];
+  $('#originHint').textContent = L(key, vars);
+}
+
 // ---------- currency ----------
 // The engine prices everything in EUR; the page converts for display. Rates come from the
 // European Central Bank (via frankfurter.dev), cached for a day; built-in rates cover offline use.
@@ -38,6 +92,7 @@ const CURRENCIES = {
   EUR: { locale: 'en-IE', symbol: '€', step: 50, roundTo: 1 },
   USD: { locale: 'en-US', symbol: '$', step: 50, roundTo: 1 },
   INR: { locale: 'en-IN', symbol: '₹', step: 5000, roundTo: 10 },
+  // German number style (1.234 €) for every currency when the page is in German.
 };
 const CURRENCY_KEY = 'holidayscanner.currency';
 const RATES_KEY = 'holidayscanner.rates';
@@ -46,10 +101,11 @@ const formatters = {};
 
 function money(eurAmount) {
   const c = state.currency;
-  const { locale, roundTo } = CURRENCIES[c];
-  formatters[c] ??= new Intl.NumberFormat(locale, { style: 'currency', currency: c, maximumFractionDigits: 0 });
+  const { roundTo } = CURRENCIES[c];
+  const locale = state.lang === 'de' ? 'de-DE' : CURRENCIES[c].locale;
+  formatters[locale + c] ??= new Intl.NumberFormat(locale, { style: 'currency', currency: c, maximumFractionDigits: 0 });
   const value = Math.round((eurAmount * state.rates[c]) / roundTo) * roundTo;
-  return formatters[c].format(value);
+  return formatters[locale + c].format(value);
 }
 const toEur = (amount) => amount / state.rates[state.currency];
 const fromEur = (amount) => Math.round((amount * state.rates[state.currency]) / CURRENCIES[state.currency].roundTo) * CURRENCIES[state.currency].roundTo;
@@ -108,10 +164,10 @@ async function refreshRates() {
 }
 
 function rateNote() {
-  if (state.currency === 'EUR') return 'Prices in EUR.';
+  if (state.currency === 'EUR') return L('rate.eur');
   const r = state.rates[state.currency];
-  const shown = state.currency === 'INR' ? r.toFixed(1) : r.toFixed(3);
-  return `Converted from EUR at 1 € = ${CURRENCIES[state.currency].symbol}${shown}${state.rates.date ? ` (ECB rate, ${state.rates.date})` : ' (approximate rate)'}.`;
+  const shown = r.toLocaleString(state.lang === 'de' ? 'de-DE' : 'en-GB', { minimumFractionDigits: state.currency === 'INR' ? 1 : 3, maximumFractionDigits: state.currency === 'INR' ? 1 : 3 });
+  return L('rate.conv', { rate: `${CURRENCIES[state.currency].symbol}${shown}` }) + (state.rates.date ? L('rate.ecb', { date: state.rates.date }) : L('rate.approx'));
 }
 
 function syncCurrencyUi() {
@@ -121,7 +177,8 @@ function syncCurrencyUi() {
   $('#maxBudget').step = String(c.step);
   $('#maxBudget').placeholder = String(fromEur(1500));
 }
-const fmtDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const hrs = (h) => `${h.toLocaleString(state.lang === 'de' ? 'de-DE' : 'en-GB')} ${state.lang === 'de' ? 'Std.' : 'h'}`;
+const fmtDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString(state.lang === 'de' ? 'de-DE' : 'en-GB', { day: 'numeric', month: 'short' });
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -143,33 +200,17 @@ function store(key, value) {
 
 // ---------- setup ----------
 
-function init() {
+async function init() {
   initTheme();
+  state.lang = defaultLanguage();
+  state.texts = await loadTexts(state.lang).catch(() => null);
+  if (!state.texts) state.lang = 'en';
+  $('#langSel').value = state.lang;
+  $('#langSel').addEventListener('change', () => setLanguage($('#langSel').value));
+  applyStaticText();
   initCurrency();
-  const countries = new Set(DESTINATIONS.flatMap((d) => d.country.split(' / ')));
-  $('#heroStats').innerHTML = [`🗺️ ${DESTINATIONS.length} destinations`, `🌐 ${countries.size} countries`, '👨‍👩‍👧 Priced for kids too', '🎉 Festivals & deals']
-    .map((s) => `<li>${s}</li>`)
-    .join('');
-
-  $('#origin').innerHTML = [...ORIGINS]
-    .sort((a, b) => a.country.localeCompare(b.country) || a.city.localeCompare(b.city))
-    .map((o) => `<option value="${o.id}">${esc(o.city)}, ${esc(o.country)}</option>`)
-    .join('');
+  buildLists();
   guessOriginFromTimeZone();
-  $('#months').innerHTML = MONTHS.map((m, i) => `<label><input type="radio" name="month" value="${i + 1}" /> ${m.slice(0, 3)}</label>`).join('');
-  $('#knownPlaces').innerHTML = [...new Set(DESTINATIONS.flatMap((d) => [d.city, ...d.country.split(' / ')]))]
-    .sort()
-    .map((p) => `<option value="${esc(p)}"></option>`)
-    .join('');
-  $('#regions').innerHTML = REGIONS.map((l) => chip('region', l.id, l.label)).join('');
-  $('#landscapes').innerHTML = LANDSCAPES.map((l) => chip('landscape', l.id, l.label)).join('');
-  $('#interests').innerHTML = INTERESTS.map((l) => chip('interest', l.id, l.label)).join('');
-  $('#styles').innerHTML = Object.entries(STYLES)
-    .map(
-      ([id, s]) => `<label><input type="radio" name="style" value="${id}" ${id === 'comfort' ? 'checked' : ''}/>
-        <span class="ico">${ICONS[id]}</span><span><b>${esc(s.label)}</b><br><small>${esc(s.stay)}</small></span></label>`,
-    )
-    .join('');
 
   const today = new Date().toISOString().slice(0, 10);
   $('#start').min = today;
@@ -188,6 +229,52 @@ function init() {
   initInstall();
 }
 
+// Everything built from data, in the current language. Keeps whatever the person already picked.
+function buildLists() {
+  const picked = $$('#planner input:checked').map((i) => `${i.name}=${i.value}`);
+  const origin = $('#origin').value;
+  const countries = new Set(DESTINATIONS.flatMap((d) => d.country.split(' / ')));
+  $('#heroStats').innerHTML = [
+    `🗺️ ${L('hero.destinations', { n: DESTINATIONS.length })}`,
+    `🌐 ${L('hero.countries', { n: countries.size })}`,
+    `👨‍👩‍👧 ${L('hero.kids')}`,
+    `🎉 ${L('hero.festivals')}`,
+  ]
+    .map((s) => `<li>${s}</li>`)
+    .join('');
+
+  const here = $('#origin option[value="HERE"]');
+  const collator = new Intl.Collator(state.lang);
+  $('#origin').innerHTML = [...ORIGINS]
+    .map((o) => ({ id: o.id, city: nameOf(o.city), country: nameOf(o.country) }))
+    .sort((a, b) => collator.compare(a.country, b.country) || collator.compare(a.city, b.city))
+    .map((o) => `<option value="${o.id}">${esc(o.city)}, ${esc(o.country)}</option>`)
+    .join('');
+  if (here) $('#origin').prepend(here);
+  if (origin) $('#origin').value = origin;
+
+  $('#months').innerHTML = Array.from({ length: 12 }, (_, i) => `<label><input type="radio" name="month" value="${i + 1}" /> ${esc(monthOf(i + 1).slice(0, 3))}</label>`).join('');
+  // Visited places can be typed in either language.
+  const places = DESTINATIONS.flatMap((d) => [d.city, ...d.country.split(' / ')]);
+  const local = state.texts ? DESTINATIONS.flatMap((d) => [state.texts.places[d.id]?.city ?? d.city, ...d.country.split(' / ').map(nameOf)]) : [];
+  $('#knownPlaces').innerHTML = [...new Set([...local, ...places])]
+    .sort(collator.compare)
+    .map((p) => `<option value="${esc(p)}"></option>`)
+    .join('');
+  $('#regions').innerHTML = REGIONS.map((l) => chip('region', l.id, L(`region.${l.id}`))).join('');
+  $('#landscapes').innerHTML = LANDSCAPES.map((l) => chip('landscape', l.id, L(`land.${l.id}`))).join('');
+  $('#interests').innerHTML = INTERESTS.map((l) => chip('interest', l.id, L(`interest.${l.id}`))).join('');
+  $('#styles').innerHTML = Object.keys(STYLES)
+    .map(
+      (id) => `<label><input type="radio" name="style" value="${id}" ${id === 'comfort' ? 'checked' : ''}/>
+        <span class="ico">${ICONS[id]}</span><span><b>${esc(L(`style.${id}`))}</b><br><small>${esc(L(`stay.${id}`))}</small></span></label>`,
+    )
+    .join('');
+  if (picked.length) {
+    $$('#months input, #regions input, #landscapes input, #interests input, #styles input').forEach((i) => (i.checked = picked.includes(`${i.name}=${i.value}`)));
+  }
+}
+
 function chip(name, value, label) {
   return `<label><input type="checkbox" name="${name}" value="${value}" /><span aria-hidden="true">${ICONS[value] ?? ''}</span> ${esc(label)}</label>`;
 }
@@ -201,7 +288,7 @@ function bind() {
     syncDates();
   });
   $('#origin').addEventListener('change', () => {
-    if ($('#origin').value !== 'HERE') $('#originHint').textContent = 'Flights and trains are priced from here.';
+    if ($('#origin').value !== 'HERE') setHint('loc.priced');
     else showLocationHint();
     updateSummary();
   });
@@ -247,7 +334,7 @@ function renderVisited() {
   state.visited.forEach((v, i) => {
     const el = document.createElement('span');
     el.className = 'tag';
-    el.innerHTML = `${esc(v)} <button type="button" aria-label="Remove ${esc(v)}">✕</button>`;
+    el.innerHTML = `${esc(v)} <button type="button" aria-label="${esc(L('s2.remove', { name: v }))}">✕</button>`;
     el.querySelector('button').addEventListener('click', () => {
       state.visited.splice(i, 1);
       renderVisited();
@@ -261,8 +348,8 @@ function renderChildren() {
   $('#children').textContent = state.childAges.length;
   $('#childAges').innerHTML = state.childAges
     .map(
-      (age, i) => `<label>Child ${i + 1}, age
-        <select data-child="${i}">${Array.from({ length: 18 }, (_, a) => `<option value="${a}" ${a === age ? 'selected' : ''}>${a === 0 ? 'under 1' : a}</option>`).join('')}</select>
+      (age, i) => `<label>${esc(L('s1.childAge', { n: i + 1 }))}
+        <select data-child="${i}">${Array.from({ length: 18 }, (_, a) => `<option value="${a}" ${a === age ? 'selected' : ''}>${a === 0 ? esc(L('s1.under1')) : a}</option>`).join('')}</select>
       </label>`,
     )
     .join('');
@@ -292,18 +379,18 @@ function syncDates() {
   const days = tripDays();
   $('#tripLength').textContent = exact
     ? days
-      ? `🗓️ ${days} days, ${days - 1} nights`
-      : 'The return date must be after the departure.'
-    : `🗓️ ${days} days, ${days - 1} nights, some time in ${MONTHS[checked('month')[0] - 1]}`;
+      ? L('s1.length', { days, nights: days - 1 })
+      : L('s1.badDates')
+    : L('s1.lengthMonth', { days, nights: days - 1, month: monthOf(Number(checked('month')[0])) });
   updateSummary();
 }
 
 function updateSummary() {
   const kids = state.childAges.length;
-  const who = `${state.adults} adult${state.adults > 1 ? 's' : ''}${kids ? `, ${kids} child${kids > 1 ? 'ren' : ''}` : ''}`;
-  const origin = $('#origin').value === 'HERE' ? 'your location' : (ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '');
+  const who = L(state.adults > 1 ? 'sum.adults' : 'sum.adults1', { n: state.adults }) + (kids ? `, ${L(kids > 1 ? 'sum.children' : 'sum.child1', { n: kids })}` : '');
+  const origin = $('#origin').value === 'HERE' ? L('sum.yourLocation') : nameOf(ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '');
   const days = tripDays();
-  $('#summaryLine').textContent = `${days ? `${days} days · ` : ''}${who} · from ${origin}`;
+  $('#summaryLine').textContent = `${days ? `${L('sum.days', { n: days })} · ` : ''}${who} · ${L('sum.from', { place: origin })}`;
 }
 
 function collect() {
@@ -327,6 +414,7 @@ function collect() {
     // The engine works in EUR, whatever currency the page shows.
     maxBudgetPerPerson: $('#maxBudget').value ? Math.round(toEur(Number($('#maxBudget').value))) : null,
     limit: 60,
+    lang: state.lang,
   };
 }
 
@@ -341,7 +429,7 @@ function restore() {
   if (req.location) setLocation(req.location.lat, req.location.lon);
   else if (ORIGINS.some((o) => o.id === req.origin)) {
     $('#origin').value = req.origin;
-    $('#originHint').textContent = 'Flights and trains are priced from here.';
+    setHint('loc.priced');
   }
   state.adults = req.adults ?? state.adults;
   state.childAges = req.childAges ?? [];
@@ -380,13 +468,13 @@ function guessOriginFromTimeZone() {
   }
   const guess = originForTimeZone(tz) ?? ORIGINS[0];
   $('#origin').value = guess.id;
-  $('#originHint').textContent = `Guessed from your time zone. Tap “Use my location” for the exact distance and price.`;
+  setHint('loc.guessed');
 }
 
 function setLocation(lat, lon) {
   // About 1 km precision is plenty for pricing, and keeps less personal data around.
   const loc = { lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 };
-  const origin = resolveOrigin({ location: loc });
+  const origin = resolveOrigin({ location: loc, lang: state.lang });
   state.location = { ...loc, hub: origin.city, country: origin.country, toHubKm: Math.round(origin.toHubKm) };
   let opt = $('#origin option[value="HERE"]');
   if (!opt) {
@@ -394,7 +482,7 @@ function setLocation(lat, lon) {
     opt.value = 'HERE';
     $('#origin').prepend(opt);
   }
-  opt.textContent = `📍 My location (near ${origin.city}, ${origin.country})`;
+  opt.textContent = L('loc.option', { city: nameOf(origin.city), country: nameOf(origin.country) });
   $('#origin').value = 'HERE';
   showLocationHint();
   updateSummary();
@@ -403,33 +491,28 @@ function setLocation(lat, lon) {
 function showLocationHint() {
   const l = state.location;
   if (!l) return;
-  $('#originHint').textContent =
-    l.toHubKm > 40
-      ? `Flights leave from ${l.hub}, about ${l.toHubKm} km away — the trip to the airport is included in the budget.`
-      : `Flights leave from ${l.hub}. Your location stays on this device.`;
+  if (l.toHubKm > 40) setHint('loc.far', { hub: nameOf(l.hub), km: l.toHubKm });
+  else setHint('loc.near', { hub: nameOf(l.hub) });
 }
 
 function locate() {
   if (!('geolocation' in navigator)) {
-    $('#originHint').textContent = 'This browser cannot share a location. Pick your city from the list.';
+    setHint('loc.unsupported');
     return;
   }
   const btn = $('#locateBtn');
   btn.disabled = true;
-  btn.textContent = '📍 Locating…';
+  btn.textContent = L('s1.locating');
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       setLocation(pos.coords.latitude, pos.coords.longitude);
       btn.disabled = false;
-      btn.textContent = '📍 Update location';
+      btn.textContent = L('s1.relocate');
     },
     (err) => {
       btn.disabled = false;
-      btn.textContent = '📍 Use my location';
-      $('#originHint').textContent =
-        err.code === err.PERMISSION_DENIED
-          ? 'Location access was declined. Pick your city from the list, or allow location in your browser settings.'
-          : 'Could not get your location right now. Pick your city from the list.';
+      btn.textContent = L('s1.locate');
+      setHint(err.code === err.PERMISSION_DENIED ? 'loc.denied' : 'loc.failed');
     },
     { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60 * 1000 },
   );
@@ -440,29 +523,42 @@ function locate() {
 function onSubmit(e) {
   e.preventDefault();
   addVisited($('#visitedInput').value);
-  const req = collect();
+  runSearch(collect());
+}
+
+// keepView: re-run the last search in place (after a language change), without scrolling.
+function runSearch(req, { keepView = false } = {}) {
+  req = { ...req, lang: state.lang };
   $('#formError').textContent = '';
   $('#submit').disabled = true;
-  $('#submit').textContent = 'Scanning…';
-  $('#results').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
-  $('#results').scrollIntoView({ block: 'start' });
+  $('#submit').textContent = L('act.scanning');
+  if (!keepView) {
+    $('#results').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+    $('#results').scrollIntoView({ block: 'start' });
+  }
   // Let the skeleton paint before the (fast, synchronous) search runs.
-  setTimeout(() => {
-    try {
-      state.data = search(req);
-      state.shown = PAGE;
-      state.withinBudget = false;
-      store(STORAGE_KEY, JSON.stringify(req));
-      renderResults();
-    } catch (err) {
-      $('#results').innerHTML = '';
-      $('#formError').textContent = err.message;
-      $('#step1').scrollIntoView();
-    } finally {
-      $('#submit').disabled = false;
-      $('#submit').textContent = 'Find my holiday';
-    }
-  }, 250);
+  setTimeout(
+    () => {
+      try {
+        state.data = search(req, new Date(), state.texts);
+        state.lastReq = req;
+        if (!keepView) {
+          state.shown = PAGE;
+          state.withinBudget = false;
+        }
+        store(STORAGE_KEY, JSON.stringify(req));
+        renderResults();
+      } catch (err) {
+        $('#results').innerHTML = '';
+        $('#formError').textContent = err.key ? L(err.key, err.vars) : err.message;
+        $('#step1').scrollIntoView();
+      } finally {
+        $('#submit').disabled = false;
+        $('#submit').textContent = L('act.find');
+      }
+    },
+    keepView ? 0 : 250,
+  );
 }
 
 // ---------- results ----------
@@ -486,37 +582,35 @@ function renderResults() {
   const { trip } = state.data;
   const list = visibleResults();
   const when = trip.flexible
-    ? `${trip.days} days in ${MONTHS[trip.month - 1]}`
-    : `${fmtDate(trip.start)} – ${fmtDate(trip.end)} · ${trip.days} days`;
-  const kids = trip.children ? ` + ${trip.children} child${trip.children > 1 ? 'ren' : ''}` : '';
-  const skipped = state.data.skippedVisited ? ` · ${state.data.skippedVisited} visited place${state.data.skippedVisited > 1 ? 's' : ''} hidden` : '';
+    ? L('res.daysIn', { days: trip.days, month: monthOf(trip.month) })
+    : `${fmtDate(trip.start)} – ${fmtDate(trip.end)} · ${L('res.daysShort', { days: trip.days })}`;
+  const kids = trip.children ? ` + ${L(trip.children > 1 ? 'sum.children' : 'sum.child1', { n: trip.children })}` : '';
+  const n = state.data.skippedVisited;
+  const skipped = n ? ` · ${L(n > 1 ? 'res.hidden' : 'res.hidden1', { n })}` : '';
+  const from = trip.toHubKm > 40 ? L('res.fromHere', { hub: trip.departureHub, km: trip.toHubKm }) : L('res.fromHub', { hub: trip.departureHub });
   const hasBudget = state.data.results.some((r) => r.overBudget) || $('#maxBudget').value;
 
   $('#results').innerHTML = `
     <div class="results-head">
       <div>
-        <h2>${list.length ? `Top picks for you` : 'No matches'}</h2>
-        <p class="rate-note">${rateNote()}</p>
-        <p>From ${trip.toHubKm > 40 ? `your location · flights via ${esc(trip.departureHub)} (${trip.toHubKm} km)` : esc(trip.departureHub)} · ${when} · ${trip.adults} adult${trip.adults > 1 ? 's' : ''}${kids}${skipped}</p>
+        <h2>${L(list.length ? 'res.top' : 'res.none')}</h2>
+        <p class="rate-note">${esc(rateNote())}</p>
+        <p>${esc(from)} · ${esc(when)} · ${esc(L(trip.adults > 1 ? 'sum.adults' : 'sum.adults1', { n: trip.adults }))}${esc(kids)}${esc(skipped)}</p>
       </div>
       <div class="toolbar">
-        <select id="sortBy" aria-label="Sort results">
-          <option value="match">Best match</option>
-          <option value="total">Lowest total</option>
-          <option value="perPerson">Lowest per person</option>
-          <option value="travel">Shortest journey</option>
-          <option value="weather">Driest weather</option>
+        <select id="sortBy" aria-label="${esc(L('res.sort'))}">
+          ${['match', 'total', 'perPerson', 'travel', 'weather'].map((k) => `<option value="${k}">${esc(L(`sort.${k}`))}</option>`).join('')}
         </select>
-        ${hasBudget ? `<label class="toggle"><input type="checkbox" id="withinBudget" ${state.withinBudget ? 'checked' : ''}/> Within budget</label>` : ''}
-        <a class="ghost-btn" href="#step1">✏️ Edit</a>
+        ${hasBudget ? `<label class="toggle"><input type="checkbox" id="withinBudget" ${state.withinBudget ? 'checked' : ''}/> ${esc(L('res.withinBudget'))}</label>` : ''}
+        <a class="ghost-btn" href="#step1">${esc(L('res.edit'))}</a>
       </div>
     </div>
     <div id="cards">${
       list.length
         ? list.slice(0, state.shown).map((r, i) => resultCard(r, i, trip)).join('')
-        : '<p class="empty">Nothing matched. Try fewer filters, another region or another month.</p>'
+        : `<p class="empty">${esc(L('res.empty'))}</p>`
     }</div>
-    ${list.length > state.shown ? `<div class="more-wrap"><button type="button" class="ghost-btn" id="showMore">Show ${Math.min(PAGE, list.length - state.shown)} more</button></div>` : ''}`;
+    ${list.length > state.shown ? `<div class="more-wrap"><button type="button" class="ghost-btn" id="showMore">${esc(L('res.more', { n: Math.min(PAGE, list.length - state.shown) }))}</button></div>` : ''}`;
 
   $('#sortBy').value = state.sort;
   $('#sortBy').addEventListener('change', (e) => {
@@ -535,10 +629,9 @@ function renderResults() {
 }
 
 function seasonPill(r, month) {
-  const m = MONTHS[month - 1];
-  if (r.season === 'best') return `<span class="pill good">☀️ ${m} is ideal</span>`;
-  if (r.season === 'ok') return `<span class="pill">🌤️ ${m} is fine</span>`;
-  return `<span class="pill warn">🌧️ ${m} is off-season</span>`;
+  const m = monthOf(month);
+  const cls = { best: 'pill good', ok: 'pill', off: 'pill warn' }[r.season];
+  return `<span class="${cls}">${esc(L(`season.${r.season}`, { month: m }))}</span>`;
 }
 
 function resultCard(r, i, trip) {
@@ -548,8 +641,10 @@ function resultCard(r, i, trip) {
   const pills = [
     seasonPill(r, trip.month),
     ...r.festivals.map((f) => `<span class="pill good">🎉 ${esc(f.name)}</span>`),
-    ...r.reasons.filter((x) => !x.startsWith('Festival') && !x.includes('best months')).map((x) => `<span class="pill">${esc(x)}</span>`),
-    r.overBudget ? `<span class="pill warn">Over your budget</span>` : '',
+    ...r.reasons
+      .filter((x) => x !== L('why.festival', { name: r.festivals[0]?.name }) && x !== L('why.bestMonth', { month: monthOf(trip.month) }))
+      .map((x) => `<span class="pill">${esc(x)}</span>`),
+    r.overBudget ? `<span class="pill warn">${esc(L('res.over'))}</span>` : '',
   ].join('');
 
   return `<article class="card result" id="res-${r.id}" style="animation-delay:${Math.min(i, 6) * 40}ms">
@@ -557,46 +652,46 @@ function resultCard(r, i, trip) {
       <div class="band-left">
         <span class="emoji" aria-hidden="true">${ICONS[mainLand] ?? '🧭'}</span>
         <div>
-          <span class="rank">#${i + 1} · ${ICONS[r.region] ?? ''} ${esc(REGIONS.find((x) => x.id === r.region)?.label ?? '')}</span>
+          <span class="rank">#${i + 1} · ${ICONS[r.region] ?? ''} ${esc(L(`region.${r.region}`))}</span>
           <h3>${esc(r.city)}</h3>
           <div class="where">${esc(r.country)}</div>
           ${r.weather ? `<div class="wx" title="${esc(weatherTitle(r.weather, trip.month))}">${weatherText(r.weather)}</div>` : ''}
         </div>
       </div>
-      <div class="ring" style="--p:${r.score}" title="How well it matches"><span>${r.score}<small>match</small></span></div>
+      <div class="ring" style="--p:${r.score}" title="${esc(L('res.matchTitle'))}"><span>${r.score}<small>${esc(L('res.match'))}</small></span></div>
     </div>
     <div class="result-body">
       <p class="sum">${esc(r.summary)}</p>
       <div class="pills">${pills}</div>
     </div>
     <div class="kpis">
-      <div class="kpi main"><b data-total>${money(r.total)}</b><span>Whole trip · ${trip.days} days</span></div>
-      <div class="kpi"><b data-pp>${money(r.perPerson)}</b><span>Average per person</span></div>
-      <div class="kpi"><b data-adult>${money(r.perAdult)}</b><span>Per adult</span></div>
-      ${kids.length ? `<div class="kpi"><b data-kids>${money(kids.reduce((s, k) => s + k.total, 0))}</b><span>Children (age ${kids.map((k) => k.age).join(', ')})</span></div>` : ''}
-      <div class="kpi"><b>${t.mode === 'train' ? '🚆' : '✈️'} ${t.hours} h</b><span>${t.mode === 'train' ? 'Train' : 'Flight'} each way</span></div>
+      <div class="kpi main"><b data-total>${money(r.total)}</b><span>${esc(L('kpi.total', { days: trip.days }))}</span></div>
+      <div class="kpi"><b data-pp>${money(r.perPerson)}</b><span>${esc(L('kpi.pp'))}</span></div>
+      <div class="kpi"><b data-adult>${money(r.perAdult)}</b><span>${esc(L('kpi.adult'))}</span></div>
+      ${kids.length ? `<div class="kpi"><b data-kids>${money(kids.reduce((s, k) => s + k.total, 0))}</b><span>${esc(L('kpi.kids', { ages: kids.map((k) => k.age).join(', ') }))}</span></div>` : ''}
+      <div class="kpi"><b>${t.mode === 'train' ? '🚆' : '✈️'} ${hrs(t.hours)}</b><span>${esc(L(t.mode === 'train' ? 'kpi.train' : 'kpi.flight'))}</span></div>
     </div>
-    <button type="button" class="expand" aria-expanded="false">Budget, tours, deals & festivals <span class="chev">▾</span></button>
+    <button type="button" class="expand" aria-expanded="false">${esc(L('res.expand'))} <span class="chev">▾</span></button>
     <div class="details" hidden>
       <div class="tabs" role="tablist">
-        <button type="button" role="tab" aria-selected="true" data-tab="budget">💶 Budget</button>
-        <button type="button" role="tab" aria-selected="false" data-tab="tours">📸 Tours</button>
-        <button type="button" role="tab" aria-selected="false" data-tab="deals">🏷️ Deals</button>
-        <button type="button" role="tab" aria-selected="false" data-tab="info">ℹ️ Trip info</button>
+        <button type="button" role="tab" aria-selected="true" data-tab="budget">${L('tab.budget')}</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="tours">${L('tab.tours')}</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="deals">${L('tab.deals')}</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="info">${L('tab.info')}</button>
       </div>
       <div class="panel" data-panel="budget">
         <div class="two-col">
-          <div><h4>Where the money goes</h4><div data-breakdown>${breakdownHtml(r)}</div></div>
-          <div><h4>Per traveller</h4><ul data-travellers>${travellersHtml(r)}</ul></div>
+          <div><h4>${esc(L('b.where'))}</h4><div data-breakdown>${breakdownHtml(r)}</div></div>
+          <div><h4>${esc(L('b.per'))}</h4><ul data-travellers>${travellersHtml(r)}</ul></div>
         </div>
       </div>
       <div class="panel" data-panel="tours" hidden>
-        <h4>Tours & excursions <span class="muted">— tick to add to the budget</span></h4>
+        <h4>${esc(L('tours.title'))} <span class="muted">${esc(L('tours.tick'))}</span></h4>
         <ul>${r.excursions
           .map(
             (x, xi) => `<li><label class="excursion">
               <input type="checkbox" data-ex="${xi}" ${x.suggested ? 'checked' : ''} />
-              <span class="grow">${ICONS[x.kind] ?? ''} ${esc(x.name)}<br><span class="muted">${esc(x.kind)} · ~${x.hours} h · ${money(x.pricePerAdult)} per adult</span></span>
+              <span class="grow">${ICONS[x.kind] ?? ''} ${esc(x.name)}<br><span class="muted">${esc(L(`kind.${x.kind}`))} · ~${hrs(x.hours)} · ${esc(L('tours.perAdult', { price: money(x.pricePerAdult) }))}</span></span>
               <span class="num">${money(x.groupCost)}</span>
             </label></li>`,
           )
@@ -604,33 +699,33 @@ function resultCard(r, i, trip) {
       </div>
       <div class="panel" data-panel="deals" hidden>
         <ul>${r.deals
-          .map((d) => `<li><div class="row"><b>${esc(d.title)}</b>${d.saving ? `<span class="saving">save ~${money(d.saving)}</span>` : ''}</div><span class="muted">${esc(d.detail)}</span></li>`)
+          .map((d) => `<li><div class="row"><b>${esc(d.title)}</b>${d.saving ? `<span class="saving">${esc(L('deal.save', { amount: money(d.saving) }))}</span>` : ''}</div><span class="muted">${esc(d.detail)}</span></li>`)
           .join('')}</ul>
       </div>
       <div class="panel" data-panel="info" hidden>
         <div class="two-col">
           <div>
-            <h4>Getting there <span class="muted">— return, everyone</span></h4>
+            <h4>${esc(L('info.getting'))} <span class="muted">${esc(L('info.return'))}</span></h4>
             <ul>${r.transport.options
               .map(
-                (o) => `<li class="row"><span>${o.mode === 'train' ? '🚆 Train' : '✈️ Flight'} · ~${o.hours} h<br><span class="muted">${esc(o.note)}${o.mode === r.transport.chosen ? ' · in budget' : ''}</span></span><span class="num">${money(o.total)}</span></li>`,
+                (o) => `<li class="row"><span>${L(o.mode === 'train' ? 'info.train' : 'info.flight')} · ~${hrs(o.hours)}<br><span class="muted">${esc(o.note)}${o.mode === r.transport.chosen ? ` · ${esc(L('info.inBudget'))}` : ''}</span></span><span class="num">${money(o.total)}</span></li>`,
               )
               .join('')}</ul>
-            <h4>Stay</h4>
-            <ul><li class="row"><span>${r.stay.rooms} room${r.stay.rooms > 1 ? 's' : ''} × ${r.stay.nights} nights<br><span class="muted">${esc(r.stay.kind)}</span></span><span class="num">${money(r.stay.nightlyRate)}/night</span></li></ul>
+            <h4>${esc(L('info.stay'))}</h4>
+            <ul><li class="row"><span>${esc(L(r.stay.rooms > 1 ? 'info.rooms' : 'info.rooms1', { n: r.stay.rooms, nights: r.stay.nights }))}<br><span class="muted">${esc(r.stay.kind)}</span></span><span class="num">${esc(L('info.night', { price: money(r.stay.nightlyRate) }))}</span></li></ul>
           </div>
           <div>
-            ${r.festivals.length ? `<h4>Festivals while you are there</h4><ul>${r.festivals.map((f) => `<li><b>🎉 ${esc(f.name)}</b><br><span class="muted">${esc(f.note)}</span></li>`).join('')}</ul>` : ''}
-            <h4>Best months to go</h4>
-            <p class="muted" style="margin:0">${r.bestMonths.map((m) => MONTHS[m - 1]).join(', ')}</p>
+            ${r.festivals.length ? `<h4>${esc(L('info.festivals'))}</h4><ul>${r.festivals.map((f) => `<li><b>🎉 ${esc(f.name)}</b><br><span class="muted">${esc(f.note)}</span></li>`).join('')}</ul>` : ''}
+            <h4>${esc(L('info.best'))}</h4>
+            <p class="muted" style="margin:0">${r.bestMonths.map(monthOf).join(', ')}</p>
           </div>
         </div>
       </div>
       <div class="links">
-        <a class="ghost-btn" href="${esc(r.links.flights)}" target="_blank" rel="noopener">✈️ Live flights</a>
-        ${r.transport.options.some((o) => o.mode === 'train') ? `<a class="ghost-btn" href="${esc(r.links.train)}" target="_blank" rel="noopener">🚆 Trains</a>` : ''}
-        <a class="ghost-btn" href="${esc(r.links.hotels)}" target="_blank" rel="noopener">🏨 Hotels</a>
-        <a class="ghost-btn" href="${esc(r.links.tours)}" target="_blank" rel="noopener">🎟️ Tours</a>
+        <a class="ghost-btn" href="${esc(r.links.flights)}" target="_blank" rel="noopener">${L('link.flights')}</a>
+        ${r.transport.options.some((o) => o.mode === 'train') ? `<a class="ghost-btn" href="${esc(r.links.train)}" target="_blank" rel="noopener">${L('link.trains')}</a>` : ''}
+        <a class="ghost-btn" href="${esc(r.links.hotels)}" target="_blank" rel="noopener">${L('link.hotels')}</a>
+        <a class="ghost-btn" href="${esc(r.links.tours)}" target="_blank" rel="noopener">${L('link.tours')}</a>
       </div>
     </div>
   </article>`;
@@ -638,9 +733,9 @@ function resultCard(r, i, trip) {
 
 function breakdownHtml(r) {
   const total = Object.values(r.breakdown).reduce((a, b) => a + b, 0) || 1;
-  const bar = PARTS.map((p) => `<i style="width:${(r.breakdown[p.key] / total) * 100}%;background:${p.color}" title="${p.label}"></i>`).join('');
-  const rows = PARTS.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${p.label}</span><span class="num">${money(r.breakdown[p.key])}</span></li>`).join('');
-  return `<div class="bar">${bar}</div><ul>${rows}<li class="row"><b>Total</b><b class="num">${money(r.total)}</b></li></ul>`;
+  const bar = PARTS.map((p) => `<i style="width:${(r.breakdown[p.key] / total) * 100}%;background:${p.color}" title="${esc(L(`part.${p.key}`))}"></i>`).join('');
+  const rows = PARTS.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${esc(L(`part.${p.key}`))}</span><span class="num">${money(r.breakdown[p.key])}</span></li>`).join('');
+  return `<div class="bar">${bar}</div><ul>${rows}<li class="row"><b>${esc(L('b.total'))}</b><b class="num">${money(r.total)}</b></li></ul>`;
 }
 
 function travellersHtml(r) {
@@ -695,11 +790,11 @@ function weatherText(w) {
   const temp = state.currency === 'USD' ? `${f(w.high)}° / ${f(w.low)}°F` : `${w.high}° / ${w.low}°C`;
   const sky = w.rainChance >= 50 ? '🌧️' : w.rainChance >= 25 ? '🌦️' : w.high >= 18 ? '☀️' : '⛅';
   const cold = w.high <= 5 ? ' 🥶' : w.high >= 36 ? ' 🥵' : '';
-  return `${sky} ${temp}${cold} · ☔ ${w.rainChance}% chance of rain`;
+  return `${sky} ${temp}${cold} · ☔ ${L('wx.rain', { p: w.rainChance })}`;
 }
 
 function weatherTitle(w, month) {
-  return `Typical ${MONTHS[month - 1]}: average daily high / low, and share of days with rain (1 mm or more); about ${w.rainMm} mm of rain in the month. From 2024–2025 daily weather (Open-Meteo).`;
+  return L('wx.title', { month: monthOf(month), mm: w.rainMm });
 }
 
 // ---------- theme, install, offline ----------
@@ -747,8 +842,6 @@ function initInstall() {
   }
 }
 
-try {
-  init();
-} catch (err) {
-  $('#formError').textContent = `Could not start the planner: ${err.message}`;
-}
+init().catch((err) => {
+  $('#formError').textContent = L('err.start', { msg: err.message });
+});

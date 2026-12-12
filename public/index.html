@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>HolidayScanner</title>
-    <meta name="description" content="Find a holiday that fits your dates, family, interests and budget — with costs per person and for kids." />
+    <meta name="description" data-i18n-content="meta.description" content="Find a holiday that fits your dates, family, interests and budget — with costs per person and for kids." />
     <meta name="theme-color" content="#0d6e8f" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
@@ -18,42 +18,46 @@
   <body>
     <header class="appbar">
       <div class="wrap appbar-row">
-        <a class="brand" href="#top" aria-label="HolidayScanner home">
+        <a class="brand" href="#top" aria-label="HolidayScanner home" data-i18n-aria="ui.home">
           <img src="icons/icon.svg" alt="" width="32" height="32" />
           <span>HolidayScanner</span>
         </a>
         <div class="appbar-actions">
-          <button type="button" class="pill-btn" id="installBtn" hidden>Install app</button>
-          <select id="currencySel" class="currency-sel" aria-label="Currency">
+          <button type="button" class="pill-btn" id="installBtn" hidden data-i18n="ui.install">Install app</button>
+          <select id="langSel" class="currency-sel" aria-label="Language" data-i18n-aria="ui.language">
+            <option value="en">EN</option>
+            <option value="de">DE</option>
+          </select>
+          <select id="currencySel" class="currency-sel" aria-label="Currency" data-i18n-aria="ui.currency">
             <option value="EUR">€ EUR</option>
             <option value="USD">$ USD</option>
             <option value="INR">₹ INR</option>
           </select>
-          <button type="button" class="icon-btn" id="themeBtn" aria-label="Switch light or dark theme">◐</button>
+          <button type="button" class="icon-btn" id="themeBtn" aria-label="Switch light or dark theme" data-i18n-aria="ui.theme">◐</button>
         </div>
       </div>
     </header>
 
     <section class="hero" id="top">
       <div class="wrap">
-        <p class="eyebrow">Holiday planner</p>
-        <h1>Where to next?</h1>
-        <p class="lede">Tell us when, who and what you love. We find where to go, when it shines, what’s on, and what it costs per person — kids included.</p>
+        <p class="eyebrow" data-i18n="hero.eyebrow">Holiday planner</p>
+        <h1 data-i18n="hero.title">Where to next?</h1>
+        <p class="lede" data-i18n="hero.lede">Tell us when, who and what you love. We find where to go, when it shines, what’s on, and what it costs per person — kids included.</p>
         <ul class="hero-stats" id="heroStats"></ul>
       </div>
     </section>
 
     <div class="ios-hint wrap" id="iosHint" hidden>
-      <span>📲 Add HolidayScanner to your home screen: tap <b>Share</b> <span aria-hidden="true">⎋</span> then <b>Add to Home Screen</b>.</span>
-      <button type="button" class="icon-btn" id="iosHintClose" aria-label="Dismiss">✕</button>
+      <span data-i18n-html="ios.hint">📲 Add HolidayScanner to your home screen: tap <b>Share</b> <span aria-hidden="true">⎋</span> then <b>Add to Home Screen</b>.</span>
+      <button type="button" class="icon-btn" id="iosHintClose" aria-label="Dismiss" data-i18n-aria="ui.dismiss">✕</button>
     </div>
 
     <main class="wrap">
-      <nav class="progress" aria-label="Steps">
-        <a href="#step1"><span>1</span> When & who</a>
-        <a href="#step2"><span>2</span> What you like</a>
-        <a href="#step3"><span>3</span> Budget</a>
-        <a href="#results"><span>4</span> Results</a>
+      <nav class="progress" aria-label="Steps" data-i18n-aria="nav.steps">
+        <a href="#step1"><span>1</span> <i data-i18n="nav.1">When & who</i></a>
+        <a href="#step2"><span>2</span> <i data-i18n="nav.2">What you like</i></a>
+        <a href="#step3"><span>3</span> <i data-i18n="nav.3">Budget</i></a>
+        <a href="#results"><span>4</span> <i data-i18n="nav.4">Results</i></a>
       </nav>
 
       <form id="planner" novalidate>
@@ -61,39 +65,39 @@
           <header class="card-head">
             <span class="step">1</span>
             <div>
-              <h2>When and who</h2>
-              <p>Pick exact dates or just a month.</p>
+              <h2 data-i18n="s1.title">When and who</h2>
+              <p data-i18n="s1.sub">Pick exact dates or just a month.</p>
             </div>
           </header>
 
           <div class="field">
-            <label class="label" for="origin">Where are you now?</label>
+            <label class="label" for="origin" data-i18n="s1.origin">Where are you now?</label>
             <div class="origin-row">
               <select id="origin" required></select>
-              <button type="button" class="locate-btn" id="locateBtn">📍 Use my location</button>
+              <button type="button" class="locate-btn" id="locateBtn" data-i18n="s1.locate">📍 Use my location</button>
             </div>
             <p class="hint origin-hint" id="originHint"></p>
           </div>
 
           <div class="field">
-            <span class="label">Dates</span>
-            <div class="segmented" role="radiogroup" aria-label="Date mode">
-              <label><input type="radio" name="dateMode" value="exact" checked /> 📅 Exact dates</label>
-              <label><input type="radio" name="dateMode" value="flexible" /> 🗓️ Flexible month</label>
+            <span class="label" data-i18n="s1.dates">Dates</span>
+            <div class="segmented" role="radiogroup" aria-label="Date mode" data-i18n-aria="s1.dateMode">
+              <label><input type="radio" name="dateMode" value="exact" checked /> <span data-i18n="s1.exact">📅 Exact dates</span></label>
+              <label><input type="radio" name="dateMode" value="flexible" /> <span data-i18n="s1.flexible">🗓️ Flexible month</span></label>
             </div>
           </div>
 
           <div class="grid two" id="exactDates">
-            <label class="field"><span class="label">Departure</span><input type="date" id="start" /></label>
-            <label class="field"><span class="label">Return</span><input type="date" id="end" /></label>
+            <label class="field"><span class="label" data-i18n="s1.departure">Departure</span><input type="date" id="start" /></label>
+            <label class="field"><span class="label" data-i18n="s1.return">Return</span><input type="date" id="end" /></label>
           </div>
           <div id="flexDates" hidden>
             <div class="field">
-              <span class="label">Month</span>
-              <div class="months" id="months" role="radiogroup" aria-label="Month"></div>
+              <span class="label" data-i18n="s1.month">Month</span>
+              <div class="months" id="months" role="radiogroup" aria-label="Month" data-i18n-aria="s1.month"></div>
             </div>
             <div class="field">
-              <span class="label">How many days? <output id="daysOut">7</output></span>
+              <span class="label"><span data-i18n="s1.days">How many days?</span> <output id="daysOut">7</output></span>
               <input type="range" id="days" min="2" max="30" value="7" />
             </div>
           </div>
@@ -101,19 +105,19 @@
 
           <div class="grid two">
             <div class="field">
-              <span class="label">Adults <small>18+</small></span>
+              <span class="label"><span data-i18n="s1.adults">Adults</span> <small>18+</small></span>
               <div class="stepper">
-                <button type="button" data-step="adults" data-delta="-1" aria-label="One adult fewer">−</button>
+                <button type="button" data-step="adults" data-delta="-1" aria-label="One adult fewer" data-i18n-aria="s1.adultLess">−</button>
                 <output id="adults">2</output>
-                <button type="button" data-step="adults" data-delta="1" aria-label="One adult more">+</button>
+                <button type="button" data-step="adults" data-delta="1" aria-label="One adult more" data-i18n-aria="s1.adultMore">+</button>
               </div>
             </div>
             <div class="field">
-              <span class="label">Children <small>0–17</small></span>
+              <span class="label"><span data-i18n="s1.children">Children</span> <small>0–17</small></span>
               <div class="stepper">
-                <button type="button" data-step="children" data-delta="-1" aria-label="One child fewer">−</button>
+                <button type="button" data-step="children" data-delta="-1" aria-label="One child fewer" data-i18n-aria="s1.childLess">−</button>
                 <output id="children">0</output>
-                <button type="button" data-step="children" data-delta="1" aria-label="One child more">+</button>
+                <button type="button" data-step="children" data-delta="1" aria-label="One child more" data-i18n-aria="s1.childMore">+</button>
               </div>
             </div>
           </div>
@@ -124,35 +128,35 @@
           <header class="card-head">
             <span class="step">2</span>
             <div>
-              <h2>What you like</h2>
-              <p>Pick as many as you want, or none.</p>
+              <h2 data-i18n="s2.title">What you like</h2>
+              <p data-i18n="s2.sub">Pick as many as you want, or none.</p>
             </div>
           </header>
 
           <div class="field">
-            <span class="label">Already been to <small>— never suggested again</small></span>
+            <span class="label"><span data-i18n="s2.visited">Already been to</span> <small data-i18n="s2.visitedNote">— never suggested again</small></span>
             <div class="tags" id="visitedTags">
-              <input id="visitedInput" list="knownPlaces" placeholder="City or country, then Enter" autocomplete="off" enterkeyhint="done" />
+              <input id="visitedInput" list="knownPlaces" placeholder="City or country, then Enter" data-i18n-ph="s2.visitedPh" autocomplete="off" enterkeyhint="done" />
             </div>
             <datalist id="knownPlaces"></datalist>
-            <div class="segmented small" role="radiogroup" aria-label="Use visited places to">
-              <label><input type="radio" name="visitedMode" value="different" checked /> ✨ Something new</label>
-              <label><input type="radio" name="visitedMode" value="similar" /> 🔁 More like those</label>
+            <div class="segmented small" role="radiogroup" aria-label="Use visited places to" data-i18n-aria="s2.visitedUse">
+              <label><input type="radio" name="visitedMode" value="different" checked /> <span data-i18n="s2.new">✨ Something new</span></label>
+              <label><input type="radio" name="visitedMode" value="similar" /> <span data-i18n="s2.similar">🔁 More like those</span></label>
             </div>
           </div>
 
           <div class="field">
-            <span class="label">Where in the world <small>— none picked means anywhere</small></span>
+            <span class="label"><span data-i18n="s2.where">Where in the world</span> <small data-i18n="s2.whereNote">— none picked means anywhere</small></span>
             <div class="chips" id="regions"></div>
           </div>
 
           <div class="field">
-            <span class="label">Kind of place</span>
+            <span class="label" data-i18n="s2.kind">Kind of place</span>
             <div class="chips" id="landscapes"></div>
           </div>
 
           <div class="field">
-            <span class="label">You enjoy</span>
+            <span class="label" data-i18n="s2.enjoy">You enjoy</span>
             <div class="chips" id="interests"></div>
           </div>
         </section>
@@ -161,27 +165,27 @@
           <header class="card-head">
             <span class="step">3</span>
             <div>
-              <h2>Budget and style</h2>
-              <p>We price the whole trip around this.</p>
+              <h2 data-i18n="s3.title">Budget and style</h2>
+              <p data-i18n="s3.sub">We price the whole trip around this.</p>
             </div>
           </header>
 
           <div class="field">
-            <span class="label">Travel style</span>
-            <div class="style-cards" id="styles" role="radiogroup" aria-label="Travel style"></div>
+            <span class="label" data-i18n="s3.style">Travel style</span>
+            <div class="style-cards" id="styles" role="radiogroup" aria-label="Travel style" data-i18n-aria="s3.style"></div>
           </div>
 
           <div class="grid two">
             <div class="field">
-              <span class="label">Get there by</span>
-              <div class="segmented" role="radiogroup" aria-label="Transport">
-                <label><input type="radio" name="transport" value="any" checked /> 💸 Cheapest</label>
-                <label><input type="radio" name="transport" value="flight" /> ✈️ Fly</label>
-                <label><input type="radio" name="transport" value="train" /> 🚆 Train</label>
+              <span class="label" data-i18n="s3.by">Get there by</span>
+              <div class="segmented" role="radiogroup" aria-label="Transport" data-i18n-aria="s3.transport">
+                <label><input type="radio" name="transport" value="any" checked /> <span data-i18n="s3.cheapest">💸 Cheapest</span></label>
+                <label><input type="radio" name="transport" value="flight" /> <span data-i18n="s3.fly">✈️ Fly</span></label>
+                <label><input type="radio" name="transport" value="train" /> <span data-i18n="s3.train">🚆 Train</span></label>
               </div>
             </div>
             <label class="field">
-              <span class="label">Max per person <small><span id="budgetCurrency">EUR</span>, optional</small></span>
+              <span class="label"><span data-i18n="s3.max">Max per person</span> <small><span id="budgetCurrency">EUR</span>, <span data-i18n="s3.optional">optional</span></small></span>
               <div class="money-input"><span id="budgetSymbol">€</span><input type="number" id="maxBudget" min="0" step="50" inputmode="numeric" placeholder="1500" /></div>
             </label>
           </div>
@@ -193,7 +197,7 @@
               <b id="summaryLine">—</b>
               <span class="error" id="formError" role="alert"></span>
             </div>
-            <button type="submit" class="primary" id="submit">Find my holiday</button>
+            <button type="submit" class="primary" id="submit" data-i18n="act.find">Find my holiday</button>
           </div>
         </div>
       </form>
@@ -201,7 +205,17 @@
       <section id="results" aria-live="polite"></section>
     </main>
 
-    <footer class="wrap foot">
+    <section class="wrap get-app" id="getApp">
+      <h2 data-i18n="app.title">Use it as an app</h2>
+      <ul>
+        <li data-i18n-html="app.android"></li>
+        <li data-i18n-html="app.iphone"></li>
+        <li data-i18n-html="app.desktop"></li>
+      </ul>
+      <p class="muted" data-i18n="app.offline"></p>
+    </section>
+
+    <footer class="wrap foot" data-i18n="foot">
       Prices are estimates from typical fares and rates for the season, not live quotes. Use the links on each result to check current deals.
     </footer>
 

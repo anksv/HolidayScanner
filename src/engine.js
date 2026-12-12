@@ -5,6 +5,16 @@
 import { DESTINATIONS, REGIONS } from './data/destinations.js';
 import { ORIGINS } from './data/origins.js';
 import { CLIMATE } from './data/climate.js';
+import { t, monthName } from './i18n.js';
+
+// Language of the text the engine writes (reasons, notes, deals, errors), set per call. Destination
+// texts in other languages come in through `texts` (see search()).
+let LANG = 'en';
+let TEXTS = null;
+const tr = (key, vars) => t(LANG, key, vars);
+const setLang = (lang) => (LANG = lang === 'de' ? 'de' : 'en');
+const nameOf = (n) => TEXTS?.names?.[n] ?? n;
+const countryOf = (c) => c.split(' / ').map(nameOf).join(' / ');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PEAK_HOLIDAY_MONTHS = [7, 8, 12];
@@ -76,17 +86,17 @@ export function resolveTrip(dates, today) {
   if (dates?.mode === 'exact') {
     const start = parseDate(dates.start);
     const end = parseDate(dates.end);
-    if (!start || !end) throw new InputError('Pick a valid start and end date.');
-    if (end <= start) throw new InputError('The return date must be after the departure date.');
-    if (start < todayUtc) throw new InputError('The departure date is in the past.');
+    if (!start || !end) throw new InputError('err.dates');
+    if (end <= start) throw new InputError('err.returnBefore');
+    if (start < todayUtc) throw new InputError('err.past');
     const nights = Math.round((end - start) / DAY_MS);
-    if (nights > 60) throw new InputError('Trips longer than 60 nights are not supported.');
+    if (nights > 60) throw new InputError('err.tooLong');
     return { start, end, nights, days: nights + 1, month: start.getUTCMonth() + 1, flexible: false };
   }
   const month = Number(dates?.month);
   const days = Number(dates?.days);
-  if (!Number.isInteger(month) || month < 1 || month > 12) throw new InputError('Pick a month.');
-  if (!Number.isInteger(days) || days < 2 || days > 60) throw new InputError('A trip needs between 2 and 60 days.');
+  if (!Number.isInteger(month) || month < 1 || month > 12) throw new InputError('err.month');
+  if (!Number.isInteger(days) || days < 2 || days > 60) throw new InputError('err.days');
   // The next occurrence of that month, departing on the 10th as a representative date.
   let year = todayUtc.getUTCFullYear();
   let start = new Date(Date.UTC(year, month - 1, 10));
@@ -96,7 +106,14 @@ export function resolveTrip(dates, today) {
   return { start, end, nights, days, month, flexible: true };
 }
 
-export class InputError extends Error {}
+// Errors in the request; `key` names the message in src/i18n.js so the page can show it in any language.
+export class InputError extends Error {
+  constructor(key, vars) {
+    super(tr(key, vars));
+    this.key = key;
+    this.vars = vars;
+  }
+}
 
 function normalise(s) {
   return String(s ?? '')
@@ -136,8 +153,8 @@ function leadTimeFactor(daysAhead) {
 
 function expandTravellers(adults, childAges) {
   const list = [];
-  for (let i = 0; i < adults; i++) list.push({ kind: 'adult', label: `Adult ${i + 1}` });
-  childAges.forEach((age, i) => list.push({ kind: travellerKind(age), age, label: `Child ${i + 1} (age ${age})` }));
+  for (let i = 0; i < adults; i++) list.push({ kind: 'adult', label: tr('trav.adult', { n: i + 1 }) });
+  childAges.forEach((age, i) => list.push({ kind: travellerKind(age), age, label: tr('trav.child', { n: i + 1, age }) }));
   return list;
 }
 
@@ -165,7 +182,8 @@ function transportOptions(origin, dest, ctx) {
     const toHub = ground ? ground.adultFare * TRAVELLER_FACTORS[t.kind].train : 0;
     return fare * f + (t.kind === 'infant' ? 0 : transfers) + toHub;
   });
-  const stops = km > 6500 ? 'Usually one stop' : 'Direct or one short stop';
+  const stops = tr(km > 6500 ? 'tr.oneStop' : 'tr.direct');
+  const city = nameOf(origin.city);
   options.push({
     mode: 'flight',
     hours: Math.round((flightHours(km) + (ground?.hours ?? 0)) * 10) / 10,
@@ -173,7 +191,7 @@ function transportOptions(origin, dest, ctx) {
     perTraveller,
     total: perTraveller.reduce((a, b) => a + b, 0),
     from: origin.city,
-    note: ground ? `${stops}, from ${origin.city} (incl. ~${ground.hours} h, ${ground.km} km to the airport)` : `${stops}, from ${origin.city}`,
+    note: ground ? tr('tr.fromGround', { stops, city, hours: ground.hours, km: ground.km }) : tr('tr.from', { stops, city }),
   });
 
   const railKm = fromHereKm * 1.25; // rail lines are not straight
@@ -187,7 +205,7 @@ function transportOptions(origin, dest, ctx) {
       adultFare: round(trainFare),
       perTraveller: perTrav,
       total: perTrav.reduce((a, b) => a + b, 0),
-      note: trainHours > 9 ? 'Long ride: consider a night train' : 'City centre to city centre',
+      note: tr(trainHours > 9 ? 'tr.nightTrain' : 'tr.centre'),
     });
   }
   return options;
@@ -260,40 +278,40 @@ function deals(dest, ctx, transport, stay, transportOptionsList) {
   const weekday = ctx.trip.start.getUTCDay(); // 0 Sunday
   if (transport.mode === 'flight' && [0, 5, 6].includes(weekday)) {
     out.push({
-      title: 'Fly mid-week',
-      detail: 'Departing on a Tuesday or Wednesday instead of a weekend is usually cheaper.',
+      title: tr('deal.midweek'),
+      detail: tr('deal.midweek.d'),
       saving: round(flight.total * 0.08),
     });
   }
   if (ctx.daysAhead >= 30 && ctx.daysAhead <= 180 && transport.mode === 'flight') {
-    out.push({ title: 'Good time to book', detail: `${ctx.daysAhead} days ahead is in the usual sweet spot for fares.`, saving: 0 });
+    out.push({ title: tr('deal.goodTime'), detail: tr('deal.goodTime.d', { days: ctx.daysAhead }), saving: 0 });
   } else if (ctx.daysAhead < 30) {
-    out.push({ title: 'Late booking', detail: 'Fares climb in the last weeks: book soon, or look at package deals.', saving: 0 });
+    out.push({ title: tr('deal.late'), detail: tr('deal.late.d'), saving: 0 });
   }
   if (dest.ok.includes(ctx.month) && !dest.best.includes(ctx.month) && !PEAK_HOLIDAY_MONTHS.includes(ctx.month)) {
-    out.push({ title: 'Shoulder season', detail: 'Hotels are noticeably cheaper than in the best months (already in the estimate).', saving: 0 });
+    out.push({ title: tr('deal.shoulder'), detail: tr('deal.shoulder.d'), saving: 0 });
   }
   if (!dest.best.includes(ctx.month) && !dest.ok.includes(ctx.month)) {
-    out.push({ title: 'Off-season prices', detail: 'Low demand means big discounts, but check what is open and the weather.', saving: 0 });
+    out.push({ title: tr('deal.off'), detail: tr('deal.off.d'), saving: 0 });
   }
   if (ctx.nights >= 7) {
     out.push({
-      title: 'Weekly rate',
-      detail: 'Many hotels and resorts offer "stay 7, pay 6" or weekly apartment rates.',
+      title: tr('deal.weekly'),
+      detail: tr('deal.weekly.d'),
       saving: round(stay.nightlyRate * stay.rooms),
     });
   }
   if (train && flight && transport.mode === 'flight' && train.total < flight.total) {
     out.push({
-      title: 'Take the train',
-      detail: `The train (~${train.hours} h) would be cheaper than flying.`,
+      title: tr('deal.train'),
+      detail: tr('deal.train.d', { hours: train.hours }),
       saving: round(flight.total - train.total),
     });
   }
   if (ctx.travellers.some((t) => t.kind === 'child' || t.kind === 'infant')) {
-    out.push({ title: 'Kids stay free', detail: 'Search for family rooms: many hotels let under-12s stay free and some include kids’ meals.', saving: 0 });
+    out.push({ title: tr('deal.kids'), detail: tr('deal.kids.d'), saving: 0 });
   }
-  for (const hint of dest.dealHints ?? []) out.push({ title: 'Local tip', detail: hint, saving: 0 });
+  for (const hint of dest.dealHints ?? []) out.push({ title: tr('deal.tip'), detail: hint, saving: 0 });
   return out;
 }
 
@@ -321,10 +339,11 @@ function links(origin, dest, ctx, stay) {
 // Where the trip starts. Either a home city from ORIGINS, or the traveller's own coordinates, in
 // which case flights leave from the nearest hub and the trip to it is priced in.
 export function resolveOrigin(req) {
+  if (req.lang) setLang(req.lang);
   const loc = req.location;
   if (loc && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lon))) {
     const here = { lat: Number(loc.lat), lon: Number(loc.lon) };
-    if (Math.abs(here.lat) > 90 || Math.abs(here.lon) > 180) throw new InputError('That location is not valid.');
+    if (Math.abs(here.lat) > 90 || Math.abs(here.lon) > 180) throw new InputError('err.location');
     let hub = ORIGINS[0];
     let best = Infinity;
     for (const o of ORIGINS) {
@@ -332,20 +351,20 @@ export function resolveOrigin(req) {
       if (d < best) [hub, best] = [o, d];
     }
     // Rail to Europe only makes sense if the traveller is near a rail-connected hub.
-    return { ...hub, id: 'HERE', here, toHubKm: best, europe: hub.europe && best < 400, label: best <= 40 ? hub.city : `your location (near ${hub.city})` };
+    return { ...hub, id: 'HERE', here, toHubKm: best, europe: hub.europe && best < 400, label: best <= 40 ? nameOf(hub.city) : tr('origin.near', { city: nameOf(hub.city) }) };
   }
   const origin = ORIGINS.find((o) => o.id === req.origin);
-  if (!origin) throw new InputError('Pick where you are travelling from.');
+  if (!origin) throw new InputError('err.origin');
   return { ...origin, label: origin.city };
 }
 
 function validate(req) {
   const origin = resolveOrigin(req);
   const adults = Number(req.adults);
-  if (!Number.isInteger(adults) || adults < 1 || adults > 9) throw new InputError('Between 1 and 9 adults can travel.');
+  if (!Number.isInteger(adults) || adults < 1 || adults > 9) throw new InputError('err.adults');
   const childAges = (req.childAges ?? []).map(Number);
   if (childAges.length > 8 || childAges.some((a) => !Number.isInteger(a) || a < 0 || a > 17)) {
-    throw new InputError('Children must be between 0 and 17 years old (at most 8).');
+    throw new InputError('err.children');
   }
   const style = STYLES[req.style] ? req.style : 'comfort';
   const transport = ['any', 'flight', 'train'].includes(req.transport) ? req.transport : 'any';
@@ -366,7 +385,11 @@ function validate(req) {
   };
 }
 
-export function search(req, today = new Date()) {
+// `texts` (optional) carries destination texts in another language: { places, names }, as in
+// src/data/de-places.js. Without it everything is in English.
+export function search(req, today = new Date(), texts = null) {
+  setLang(req.lang);
+  TEXTS = LANG === 'en' ? null : texts;
   const input = validate(req);
   const trip = resolveTrip(req.dates, today);
   const travellers = expandTravellers(input.adults, input.childAges);
@@ -374,17 +397,18 @@ export function search(req, today = new Date()) {
   const daysAhead = Math.round((trip.start.getTime() - todayUtc) / DAY_MS);
 
   // Landscapes of the places already seen, to steer towards something similar or different.
-  const seen = DESTINATIONS.filter((d) => input.visited.some((v) => visitedCity(v, d) || visitedCountry(v, d)));
+  const seen = DESTINATIONS.map(localize).filter((d) => input.visited.some((v) => visitedCity(v, d) || visitedCountry(v, d) || visitedCountry(v, { country: DESTINATIONS.find((x) => x.id === d.id).country })));
   const seenLandscapes = new Set(seen.flatMap((d) => d.landscapes));
 
   const results = [];
   let skippedVisited = 0;
-  for (const dest of DESTINATIONS) {
-    const km = distanceKm(input.origin.here ?? input.origin, dest);
+  for (const raw of DESTINATIONS) {
+    const km = distanceKm(input.origin.here ?? input.origin, raw);
     if (km < 150) continue; // that is home, not a holiday
-    if (input.regions.length && !input.regions.includes(dest.region)) continue;
-    // Never suggest a city or a country the traveller has already been to.
-    if (input.visited.some((v) => visitedCity(v, dest) || visitedCountry(v, dest))) {
+    if (input.regions.length && !input.regions.includes(raw.region)) continue;
+    const dest = localize(raw);
+    // Never suggest a city or a country the traveller has already been to (named in any language).
+    if (input.visited.some((v) => visitedCity(v, raw) || visitedCountry(v, raw) || visitedCity(v, dest) || visitedCountry(v, dest))) {
       skippedVisited++;
       continue;
     }
@@ -446,19 +470,19 @@ export function search(req, today = new Date()) {
     if (input.landscapes.length === 0) score += 20;
     else if (landscapeHits.length) {
       score += 30;
-      reasons.push(`Matches: ${landscapeHits.join(', ')}`);
+      reasons.push(tr('why.matches', { what: landscapeHits.map((l) => tr(`land.${l}`)).join(', ') }));
     }
     if (input.interests.length) {
       const avg = input.interests.reduce((s, i) => s + (dest.interests[i] ?? 0), 0) / (3 * input.interests.length);
       score += 30 * avg;
       const strong = input.interests.filter((i) => (dest.interests[i] ?? 0) >= 3);
-      if (strong.length) reasons.push(`Strong for ${strong.map((s) => INTEREST_WORDS[s] ?? s).join(', ')}`);
+      if (strong.length) reasons.push(tr('why.strong', { what: strong.map((s) => tr(`iw.${s}`)).join(', ') }));
     } else score += 15;
     let season;
     if (dest.best.includes(month)) {
       season = 'best';
       score += 25;
-      reasons.push(`${MONTHS[month - 1]} is one of the best months to go`);
+      reasons.push(tr('why.bestMonth', { month: monthName(LANG, month) }));
     } else if (dest.ok.includes(month)) {
       season = 'ok';
       score += 15;
@@ -469,7 +493,7 @@ export function search(req, today = new Date()) {
     const festivals = dest.festivals.filter((f) => f.months.includes(month));
     if (festivals.length) {
       score += 5;
-      reasons.push(`Festival: ${festivals[0].name}`);
+      reasons.push(tr('why.festival', { name: festivals[0].name }));
     }
     // Real weather for that month: rain and temperature move the score.
     const weather = typicalWeather(dest, month);
@@ -485,7 +509,7 @@ export function search(req, today = new Date()) {
     if (input.maxBudget) {
       if (perPerson <= input.maxBudget) {
         score += 10;
-        reasons.push('Within your budget');
+        reasons.push(tr('why.budget'));
       } else {
         overBudget = true;
         score -= Math.min(30, ((perPerson - input.maxBudget) / input.maxBudget) * 40);
@@ -495,12 +519,12 @@ export function search(req, today = new Date()) {
       const shares = dest.landscapes.some((l) => seenLandscapes.has(l));
       if (input.visitedMode === 'similar' && shares) {
         score += 8;
-        reasons.push(`Similar to places you have been (${seen.map((s) => s.city).slice(0, 2).join(', ')})`);
+        reasons.push(tr('why.similar', { places: seen.map((s) => s.city).slice(0, 2).join(', ') }));
       }
       if (input.visitedMode === 'different') {
         if (!shares) {
           score += 8;
-          reasons.push('Something different from your past trips');
+          reasons.push(tr('why.different'));
         }
       }
     }
@@ -522,7 +546,7 @@ export function search(req, today = new Date()) {
       weather,
       distanceKm: round(km),
       transport: { chosen: transport.mode, options: options.map(({ perTraveller: _p, ...o }) => ({ ...o, total: round(o.total) })) },
-      stay: { rooms: stay.rooms, nightlyRate: stay.nightlyRate, nights: trip.nights, kind: stay.stay },
+      stay: { rooms: stay.rooms, nightlyRate: stay.nightlyRate, nights: trip.nights, kind: tr(`stay.${input.style}`) },
       excursions: tours,
       breakdown,
       perTraveller,
@@ -531,7 +555,7 @@ export function search(req, today = new Date()) {
       perAdult: adultCost,
       overBudget,
       deals: deals(dest, ctx, transport, stay, options),
-      links: links(input.origin, dest, ctx, stay),
+      links: links(input.origin, raw, ctx, stay),
     });
   }
 
@@ -545,7 +569,7 @@ export function search(req, today = new Date()) {
       month: trip.month,
       flexible: trip.flexible,
       origin: input.origin.label,
-      departureHub: input.origin.city,
+      departureHub: nameOf(input.origin.city),
       toHubKm: input.origin.toHubKm ? round(input.origin.toHubKm) : 0,
       adults: input.adults,
       children: input.childAges.length,
@@ -580,8 +604,8 @@ export function weatherFit(w, dest, wantedLandscapes, season) {
   if (w.high > 35) delta -= Math.min(15, (w.high - 35) * 3);
 
   let reason;
-  if (w.rainChance <= 15 && w.high >= 22 && w.high <= 33) reason = `Sunny and dry: about ${w.high}°C`;
-  else if (w.rainChance <= 15 && w.high >= 12 && w.high < 22 && !beachTrip) reason = `Mild and dry: about ${w.high}°C`;
+  if (w.rainChance <= 15 && w.high >= 22 && w.high <= 33) reason = tr('why.sunny', { t: w.high });
+  else if (w.rainChance <= 15 && w.high >= 12 && w.high < 22 && !beachTrip) reason = tr('why.mild', { t: w.high });
   return { delta, reason };
 }
 
@@ -589,15 +613,17 @@ function mapValues(obj, fn) {
   return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, fn(v)]));
 }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const INTEREST_WORDS = {
-  museums: 'museums',
-  nightlife: 'nightlife',
-  monuments: 'monuments',
-  famous: 'famous sights',
-  hiddenGems: 'hidden gems',
-  food: 'food',
-  shopping: 'shopping',
-  relaxing: 'relaxing',
-  adventure: 'adventure',
-};
+// A destination with its texts in the current language (same shape as the catalogue entry).
+function localize(dest) {
+  const x = TEXTS?.places?.[dest.id];
+  if (!x) return dest;
+  return {
+    ...dest,
+    city: x.city,
+    country: countryOf(dest.country),
+    summary: x.summary,
+    festivals: dest.festivals.map((f, i) => ({ ...f, name: x.festivals[i]?.[0] ?? f.name, note: x.festivals[i]?.[1] ?? f.note })),
+    excursions: dest.excursions.map((e, i) => ({ ...e, name: x.excursions[i] ?? e.name })),
+    dealHints: x.tips.length ? x.tips : dest.dealHints,
+  };
+}
