@@ -71,9 +71,13 @@
           </header>
 
           <div class="field">
-            <label class="label" for="origin" data-i18n="s1.origin">Where are you now?</label>
+            <label class="label" for="originInput" data-i18n="s1.origin">Where are you now?</label>
             <div class="origin-row">
-              <select id="origin" required></select>
+              <div class="combo">
+                <input id="originInput" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="originList" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" data-i18n-ph="combo.originPh" placeholder="City, country or airport code" />
+                <ul id="originList" class="combo-list" role="listbox" hidden></ul>
+              </div>
+              <select id="origin" required hidden tabindex="-1" aria-hidden="true"></select>
               <button type="button" class="locate-btn" id="locateBtn" data-i18n="s1.locate">📍 Use my location</button>
             </div>
             <p class="hint origin-hint" id="originHint"></p>
@@ -133,12 +137,12 @@
             </div>
           </header>
 
-          <div class="field">
+          <div class="field combo-field">
             <span class="label"><span data-i18n="s2.visited">Already been to</span> <small data-i18n="s2.visitedNote">— never suggested again</small></span>
             <div class="tags" id="visitedTags">
-              <input id="visitedInput" list="knownPlaces" placeholder="City or country, then Enter" data-i18n-ph="s2.visitedPh" autocomplete="off" enterkeyhint="done" />
+              <input id="visitedInput" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="visitedList" placeholder="City or country, then Enter" data-i18n-ph="s2.visitedPh" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" />
             </div>
-            <datalist id="knownPlaces"></datalist>
+            <ul id="visitedList" class="combo-list" role="listbox" hidden></ul>
             <div class="segmented small" role="radiogroup" aria-label="Use visited places to" data-i18n-aria="s2.visitedUse">
               <label><input type="radio" name="visitedMode" value="different" checked /> <span data-i18n="s2.new">✨ Something new</span></label>
               <label><input type="radio" name="visitedMode" value="similar" /> <span data-i18n="s2.similar">🔁 More like those</span></label>

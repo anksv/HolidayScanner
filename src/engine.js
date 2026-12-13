@@ -399,8 +399,9 @@ export function search(req, today = new Date(), texts = null) {
   // Landscapes of the places already seen, to steer towards something similar or different.
   const seen = DESTINATIONS.map(localize).filter((d) => input.visited.some((v) => visitedCity(v, d) || visitedCountry(v, d) || visitedCountry(v, { country: DESTINATIONS.find((x) => x.id === d.id).country })));
   const seenLandscapes = new Set(seen.flatMap((d) => d.landscapes));
+  const env = { input, trip, travellers, daysAhead, seen, seenLandscapes };
 
-  const results = [];
+  const singles = [];
   let skippedVisited = 0;
   for (const raw of DESTINATIONS) {
     const km = distanceKm(input.origin.here ?? input.origin, raw);
@@ -412,13 +413,44 @@ export function search(req, today = new Date(), texts = null) {
       skippedVisited++;
       continue;
     }
+    singles.push({ raw, dest, km, ...evaluate(raw, dest, km, env, trip.days, trip.nights, true) });
+  }
+
+  const results = [...singles.map((x) => x.result), ...multiStopTrips(singles, env)];
+  results.sort((a, b) => b.score - a.score || a.total - b.total);
+  return {
+    trip: {
+      start: isoDate(trip.start),
+      end: isoDate(trip.end),
+      nights: trip.nights,
+      days: trip.days,
+      month: trip.month,
+      flexible: trip.flexible,
+      origin: input.origin.label,
+      departureHub: nameOf(input.origin.city),
+      toHubKm: input.origin.toHubKm ? round(input.origin.toHubKm) : 0,
+      adults: input.adults,
+      children: input.childAges.length,
+      style: input.style,
+    },
+    skippedVisited,
+    matched: results.length,
+    results: results.slice(0, input.limit),
+  };
+}
+
+// Cost and score of spending stopDays (stopNights) at one destination. A single-destination trip
+// is one call for the whole trip; a multi-stop trip calls it once per stop, with scoreBudget false
+// because the budget only means something for the whole trip.
+function evaluate(raw, dest, km, env, stopDays, stopNights, scoreBudget) {
+  const { input, trip, travellers, daysAhead, seen, seenLandscapes } = env;
     const month = trip.month;
     const ctx = {
       ...input,
       trip,
       month,
-      nights: trip.nights,
-      days: trip.days,
+      nights: stopNights,
+      days: stopDays,
       travellers,
       daysAhead,
       demand: seasonDemand(dest, month),
@@ -505,8 +537,12 @@ export function search(req, today = new Date(), texts = null) {
     const oneWayHours = options.find((o) => o.mode === 'flight').hours;
     if (oneWayHours > 7 && trip.days < 7) score -= 15;
     else if (oneWayHours > 10 && trip.days < 10) score -= 8;
+    // Few people want to spend two weeks or more in one place: multi-stop trips get the edge.
+    if (scoreBudget && trip.days >= 21) score -= 12;
+    else if (scoreBudget && trip.days >= 14) score -= 8;
     let overBudget = false;
-    if (input.maxBudget) {
+    if (!scoreBudget) score += 5;
+    else if (input.maxBudget) {
       if (perPerson <= input.maxBudget) {
         score += 10;
         reasons.push(tr('why.budget'));
@@ -529,56 +565,40 @@ export function search(req, today = new Date(), texts = null) {
       }
     }
 
-    results.push({
-      id: dest.id,
-      city: dest.city,
-      country: dest.country,
-      summary: dest.summary,
-      landscapes: dest.landscapes,
-      region: dest.region,
-      lat: dest.lat,
-      lon: dest.lon,
-      score: Math.max(0, Math.min(100, round(score))),
-      reasons,
-      season,
-      bestMonths: dest.best,
-      festivals,
-      weather,
-      distanceKm: round(km),
-      transport: { chosen: transport.mode, options: options.map(({ perTraveller: _p, ...o }) => ({ ...o, total: round(o.total) })) },
-      stay: { rooms: stay.rooms, nightlyRate: stay.nightlyRate, nights: trip.nights, kind: tr(`stay.${input.style}`) },
-      excursions: tours,
-      breakdown,
-      perTraveller,
-      total,
-      perPerson,
-      perAdult: adultCost,
-      overBudget,
-      deals: deals(dest, ctx, transport, stay, options),
-      links: links(input.origin, raw, ctx, stay),
-    });
-  }
-
-  results.sort((a, b) => b.score - a.score || a.total - b.total);
-  return {
-    trip: {
-      start: isoDate(trip.start),
-      end: isoDate(trip.end),
-      nights: trip.nights,
-      days: trip.days,
-      month: trip.month,
-      flexible: trip.flexible,
-      origin: input.origin.label,
-      departureHub: nameOf(input.origin.city),
-      toHubKm: input.origin.toHubKm ? round(input.origin.toHubKm) : 0,
-      adults: input.adults,
-      children: input.childAges.length,
-      style: input.style,
-    },
-    skippedVisited,
-    matched: results.length,
-    results: results.slice(0, input.limit),
-  };
+    return {
+      result: {
+        id: dest.id,
+        city: dest.city,
+        country: dest.country,
+        summary: dest.summary,
+        landscapes: dest.landscapes,
+        region: dest.region,
+        lat: dest.lat,
+        lon: dest.lon,
+        score: Math.max(0, Math.min(100, round(score))),
+        reasons,
+        season,
+        bestMonths: dest.best,
+        festivals,
+        weather,
+        distanceKm: round(km),
+        transport: { chosen: transport.mode, options: options.map(({ perTraveller: _p, ...o }) => ({ ...o, total: round(o.total) })) },
+        stay: { rooms: stay.rooms, nightlyRate: stay.nightlyRate, nights: stopNights, kind: tr(`stay.${input.style}`) },
+        excursions: tours,
+        breakdown,
+        perTraveller,
+        total,
+        perPerson,
+        perAdult: adultCost,
+        overBudget,
+        deals: deals(dest, ctx, transport, stay, options),
+        links: links(input.origin, raw, ctx, stay),
+      },
+      options,
+      transport,
+      stay,
+      rawScore: score,
+    };
 }
 
 // Typical weather at a destination in a month, from src/data/climate.js (two years of daily data).
@@ -625,5 +645,205 @@ function localize(dest) {
     festivals: dest.festivals.map((f, i) => ({ ...f, name: x.festivals[i]?.[0] ?? f.name, note: x.festivals[i]?.[1] ?? f.note })),
     excursions: dest.excursions.map((e, i) => ({ ...e, name: x.excursions[i] ?? e.name })),
     dealHints: x.tips.length ? x.tips : dest.dealHints,
+  };
+}
+
+// ---------- multi-stop trips ----------
+// From 10 days, also suggest 2 stops, from 15 days 3 stops: neighbouring destinations that both
+// match, joined by a train, bus, ferry or short flight. Fly into the first stop, home from the last.
+const MULTI_STOP_MIN_DAYS = 10;
+const THREE_STOP_MIN_DAYS = 15;
+const MAX_HOP_KM = 900;
+const MAX_MULTI_STOP_RESULTS = 25;
+
+function multiStopTrips(singles, env) {
+  const { trip } = env;
+  if (trip.days < MULTI_STOP_MIN_DAYS) return [];
+  // Only places that are good on their own make a good stop.
+  const pool = [...singles].sort((a, b) => b.rawScore - a.rawScore).slice(0, 60);
+  const near = (a, b) => a.raw.id !== b.raw.id && distanceKm(a.raw, b.raw) <= MAX_HOP_KM;
+  const routes = new Map();
+  const add = (stops) => {
+    const key = stops.map((s) => s.raw.id).sort().join('+');
+    if (!routes.has(key)) routes.set(key, stops);
+  };
+  for (const a of pool.slice(0, 30)) {
+    const partners = pool.filter((b) => near(a, b)).slice(0, 4);
+    for (const b of partners) {
+      add([a, b]);
+      if (trip.days >= THREE_STOP_MIN_DAYS) {
+        for (const c of pool.filter((x) => x !== a && near(b, x) && distanceKm(a.raw, x.raw) <= MAX_HOP_KM * 1.5).slice(0, 3)) add([a, b, c]);
+      }
+    }
+  }
+  const out = [...routes.values()].map((stops) => buildMultiStop(order(stops, env.input.origin), env));
+  out.sort((a, b) => b.score - a.score);
+  // Many routes share a favourite stop: let each place appear in at most two of them, for variety.
+  const uses = new Map();
+  const varied = [];
+  for (const r of out) {
+    if (r.stops.some((s) => (uses.get(s.id) ?? 0) >= 2)) continue;
+    r.stops.forEach((s) => uses.set(s.id, (uses.get(s.id) ?? 0) + 1));
+    varied.push(r);
+  }
+  return varied.slice(0, MAX_MULTI_STOP_RESULTS);
+}
+
+// Visit order: start with the stop nearest home, then always the nearest next stop.
+function order(stops, origin) {
+  const from = origin.here ?? origin;
+  const rest = [...stops].sort((a, b) => distanceKm(from, a.raw) - distanceKm(from, b.raw));
+  const route = [rest.shift()];
+  while (rest.length) {
+    rest.sort((a, b) => distanceKm(route.at(-1).raw, a.raw) - distanceKm(route.at(-1).raw, b.raw));
+    route.push(rest.shift());
+  }
+  return route;
+}
+
+// Days per stop: as even as possible, the extra days to the first stops. Every stop but the last
+// gets as many nights as days (you move on the next morning); the last one has one night fewer.
+function splitDays(days, n) {
+  const base = Math.floor(days / n);
+  return Array.from({ length: n }, (_, i) => {
+    const d = base + (i < days % n ? 1 : 0);
+    return { days: d, nights: i === n - 1 ? d - 1 : d };
+  });
+}
+
+// Getting from one stop to the next, priced per traveller (one way).
+function hop(a, b, env) {
+  const km = distanceKm(a, b);
+  const style = STYLES[env.input.style];
+  const overWater = a.island || b.island || a.country !== b.country && (a.region !== 'europe' || b.region !== 'europe');
+  const ground = km <= 600 && !(a.island && b.island && a.country !== b.country);
+  if (ground && !(overWater && km > 250)) {
+    const fare = (8 + 0.1 * km) * (env.input.style === 'luxury' ? 1.6 : 1);
+    return {
+      mode: a.island || b.island ? 'ferry' : 'ground',
+      km: round(km),
+      hours: Math.round((km / 70 + 0.5) * 10) / 10,
+      perTraveller: env.travellers.map((t) => fare * TRAVELLER_FACTORS[t.kind].train),
+    };
+  }
+  const fare = (baseFlightFare(km) / 2) * style.flight + 20;
+  return {
+    mode: 'flight',
+    km: round(km),
+    hours: Math.round((flightHours(km) + 1.5) * 10) / 10,
+    perTraveller: env.travellers.map((t) => fare * TRAVELLER_FACTORS[t.kind].flight),
+  };
+}
+
+function buildMultiStop(route, env) {
+  const { input, trip, travellers } = env;
+  const parts = splitDays(trip.days, route.length);
+  const stops = route.map((s, i) => ({ ...s, ...parts[i], ev: evaluate(s.raw, s.dest, s.km, env, parts[i].days, parts[i].nights, false) }));
+  const first = stops[0].ev;
+  const last = stops.at(-1).ev;
+  const hops = stops.slice(1).map((s, i) => ({ from: stops[i].dest.city, to: s.dest.city, ...hop(stops[i].raw, s.raw, env) }));
+
+  // In to the first stop and home from the last: half of each return fare, by the mode chosen there.
+  const perTraveller = travellers.map((t, i) => {
+    const sumOf = (key) => stops.reduce((sum, s) => sum + s.ev.result.perTraveller[i].parts[key], 0);
+    const p = {
+      transport: first.transport.perTraveller[i] / 2 + last.transport.perTraveller[i] / 2 + hops.reduce((sum, h) => sum + h.perTraveller[i], 0),
+      stay: sumOf('stay'),
+      food: sumOf('food'),
+      localTransport: sumOf('localTransport'),
+      excursions: sumOf('excursions'),
+      extras: sumOf('extras'),
+    };
+    const total = Object.values(p).reduce((a, b) => a + b, 0);
+    return { label: t.label, kind: t.kind, age: t.age, total: round(total), parts: mapValues(p, round) };
+  });
+  const sum = (key) => round(perTraveller.reduce((s, p) => s + p.parts[key], 0));
+  const breakdown = { transport: sum('transport'), stay: sum('stay'), food: sum('food'), localTransport: sum('localTransport'), excursions: sum('excursions'), extras: sum('extras') };
+  const total = Object.values(breakdown).reduce((a, b) => a + b, 0);
+  const perPerson = round(total / travellers.length);
+
+  // Score: the stops' average, a bonus for more than one country, and the budget for the whole trip.
+  const countries = [...new Set(stops.map((s) => s.raw.country))];
+  const reasons = [tr('why.route', { n: stops.length })];
+  let score = stops.reduce((s, x) => s + x.ev.rawScore, 0) / stops.length - 5; // the stop score includes +5 for "no budget"
+  if (countries.length > 1) {
+    score += 6;
+    reasons.push(tr('why.countries', { n: countries.length }));
+  }
+  if (trip.days >= 14) score += 4;
+  const longestHop = Math.max(...hops.map((h) => h.hours));
+  if (longestHop > 5) score -= 4;
+  let overBudget = false;
+  if (input.maxBudget) {
+    if (perPerson <= input.maxBudget) {
+      score += 10;
+      reasons.push(tr('why.budget'));
+    } else {
+      overBudget = true;
+      score -= Math.min(30, ((perPerson - input.maxBudget) / input.maxBudget) * 40);
+    }
+  } else score += 5;
+  for (const r of new Set(stops.flatMap((s) => s.ev.result.reasons))) if (!reasons.includes(r) && reasons.length < 5) reasons.push(r);
+
+  const seasons = stops.map((s) => s.ev.result.season);
+  const season = seasons.includes('off') ? 'off' : seasons.every((x) => x === 'best') ? 'best' : 'ok';
+  const firstOpt = first.result.transport.options.find((o) => o.mode === first.result.transport.chosen);
+  const inOut = travellers.reduce((s, _t, i) => s + first.transport.perTraveller[i] / 2 + last.transport.perTraveller[i] / 2, 0);
+  const lastCity = stops.at(-1).dest.city;
+  const bestMonths = stops[0].raw.best.filter((m) => stops.every((s) => s.raw.best.includes(m) || s.raw.ok.includes(m)));
+  const seenDeals = new Set();
+  const dealList = stops.flatMap((s) => s.ev.result.deals).filter((d) => d.title === tr('deal.tip') || (!seenDeals.has(d.title) && seenDeals.add(d.title)));
+  const flights = new URL('https://www.google.com/travel/flights');
+  flights.searchParams.set('q', `Multi-city flights from ${input.origin.city} to ${stops[0].raw.airport} on ${isoDate(trip.start)}, ${stops.at(-1).raw.airport} to ${input.origin.city} on ${isoDate(trip.end)}`);
+
+  return {
+    id: `multi-${stops.map((s) => s.raw.id).join('-')}`,
+    multi: true,
+    stops: stops.map((s) => ({
+      id: s.raw.id,
+      city: s.dest.city,
+      country: s.dest.country,
+      days: s.days,
+      nights: s.nights,
+      summary: s.dest.summary,
+      landscapes: s.raw.landscapes,
+      season: s.ev.result.season,
+      weather: s.ev.result.weather,
+      links: s.ev.result.links,
+    })),
+    hops: hops.map(({ perTraveller: pt, ...h }) => ({ ...h, total: round(pt.reduce((a, b) => a + b, 0)) })),
+    city: stops.map((s) => s.dest.city).join(' → '),
+    country: [...new Set(stops.map((s) => s.dest.country))].join(' · '),
+    summary: stops.map((s) => `${s.dest.city}: ${s.dest.summary}`).join(' '),
+    landscapes: [...new Set(stops.flatMap((s) => s.raw.landscapes))],
+    region: stops[0].raw.region,
+    lat: stops[0].raw.lat,
+    lon: stops[0].raw.lon,
+    score: Math.max(0, Math.min(100, round(score))),
+    reasons,
+    season,
+    bestMonths: bestMonths.length ? bestMonths : stops[0].raw.best,
+    festivals: stops.flatMap((s) => s.ev.result.festivals.map((f) => ({ ...f, name: `${f.name} (${s.dest.city})` }))),
+    weather: stops[0].ev.result.weather,
+    distanceKm: stops[0].ev.result.distanceKm,
+    transport: {
+      chosen: firstOpt.mode,
+      options: [{ mode: firstOpt.mode, hours: firstOpt.hours, adultFare: firstOpt.adultFare, total: round(inOut), note: tr('multi.inOut', { first: stops[0].dest.city, last: lastCity }) }],
+    },
+    stay: {
+      rooms: first.stay.rooms,
+      nightlyRate: round(stops.reduce((s, x) => s + x.ev.stay.nightlyRate * x.nights, 0) / Math.max(1, trip.nights)),
+      nights: trip.nights,
+      kind: tr(`stay.${input.style}`),
+    },
+    excursions: stops.flatMap((s) => s.ev.result.excursions.map((x) => ({ ...x, name: `${s.dest.city}: ${x.name}` }))),
+    breakdown,
+    perTraveller,
+    total,
+    perPerson,
+    perAdult: perTraveller.find((p) => p.kind === 'adult').total,
+    overBudget,
+    deals: dealList,
+    links: { ...stops[0].ev.result.links, flights: flights.toString() },
   };
 }

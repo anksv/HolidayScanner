@@ -254,13 +254,6 @@ function buildLists() {
   if (origin) $('#origin').value = origin;
 
   $('#months').innerHTML = Array.from({ length: 12 }, (_, i) => `<label><input type="radio" name="month" value="${i + 1}" /> ${esc(monthOf(i + 1).slice(0, 3))}</label>`).join('');
-  // Visited places can be typed in either language.
-  const places = DESTINATIONS.flatMap((d) => [d.city, ...d.country.split(' / ')]);
-  const local = state.texts ? DESTINATIONS.flatMap((d) => [state.texts.places[d.id]?.city ?? d.city, ...d.country.split(' / ').map(nameOf)]) : [];
-  $('#knownPlaces').innerHTML = [...new Set([...local, ...places])]
-    .sort(collator.compare)
-    .map((p) => `<option value="${esc(p)}"></option>`)
-    .join('');
   $('#regions').innerHTML = REGIONS.map((l) => chip('region', l.id, L(`region.${l.id}`))).join('');
   $('#landscapes').innerHTML = LANDSCAPES.map((l) => chip('landscape', l.id, L(`land.${l.id}`))).join('');
   $('#interests').innerHTML = INTERESTS.map((l) => chip('interest', l.id, L(`interest.${l.id}`))).join('');
@@ -304,6 +297,7 @@ function bind() {
     }),
   );
 
+  initSearchBoxes();
   const vi = $('#visitedInput');
   vi.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ',') {
@@ -314,10 +308,7 @@ function bind() {
       renderVisited();
     }
   });
-  vi.addEventListener('change', () => {
-    if ($$('#knownPlaces option').some((o) => o.value === vi.value)) addVisited(vi.value);
-  });
-  vi.addEventListener('blur', () => addVisited(vi.value));
+  vi.addEventListener('blur', () => setTimeout(() => document.activeElement !== vi && addVisited(vi.value), 150));
 
   $('#planner').addEventListener('submit', onSubmit);
 }
@@ -385,7 +376,161 @@ function syncDates() {
   updateSummary();
 }
 
+// ---------- type-to-search dropdowns ----------
+// "Where are you now?" and "Already been to" search cities, countries (English and German) and
+// airport codes as you type: "BER" finds Berlin, Germany; "ital" finds Italy and its places.
+const fold = (s) =>
+  String(s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+// Lower is better; null means no match. Codes match exactly, names by start, word start or inside.
+function matchRank(query, names, codes = []) {
+  const q = fold(query);
+  if (!q) return 5;
+  if (codes.some((c) => fold(c) === q)) return 0;
+  let best = null;
+  for (const n of names.map(fold)) {
+    const r = n.startsWith(q) ? 1 : n.split(/[^a-z0-9]+/).some((w) => w.startsWith(q)) ? 2 : q.length >= 3 && n.includes(q) ? 3 : null;
+    if (r !== null && (best === null || r < best)) best = r;
+  }
+  if (best === null && q.length <= 3 && codes.some((c) => fold(c).startsWith(q))) best = 2;
+  return best;
+}
+
+function combobox({ input, list, items, onPick, openOnFocus = false }) {
+  let shown = [];
+  let active = -1;
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
+  const highlight = (i) => {
+    active = i;
+    $$('li', list).forEach((li, n) => li.setAttribute('aria-selected', String(n === i)));
+    const li = list.children[i];
+    if (li) {
+      input.setAttribute('aria-activedescendant', li.id);
+      li.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  // On focus the box still shows the current choice, so list everything rather than filter by it.
+  const open = (query = input.value) => {
+    shown = items(query);
+    if (!shown.length) return close();
+    list.innerHTML = shown
+      .map((it, i) => `<li role="option" id="${list.id}-${i}" aria-selected="false"><span class="ci">${it.icon ?? ''}</span><span class="ct"><b>${esc(it.label)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.code ? `<span class="cc">${esc(it.code)}</span>` : ''}</li>`)
+      .join('');
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    highlight(query.trim() ? 0 : -1);
+  };
+  const pick = (i) => {
+    const it = shown[i];
+    close();
+    if (it) onPick(it);
+  };
+  input.addEventListener('input', () => open());
+  if (openOnFocus) {
+    input.addEventListener('focus', () => {
+      input.select();
+      open('');
+    });
+  }
+  input.addEventListener('blur', () => setTimeout(close, 120));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) open(openOnFocus ? '' : input.value);
+      else highlight(Math.max(0, Math.min(shown.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1))));
+    } else if (e.key === 'Enter' && !list.hidden && active >= 0) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      pick(active);
+    } else if (e.key === 'Escape') close();
+  });
+  // pointerdown + preventDefault keeps the focus in the box, so blur does not close the list first.
+  list.addEventListener('pointerdown', (e) => e.preventDefault());
+  list.addEventListener('click', (e) => {
+    const li = e.target.closest('li');
+    if (li) pick([...list.children].indexOf(li));
+  });
+}
+
+function originItems(query) {
+  const collator = new Intl.Collator(state.lang);
+  const found = ORIGINS.map((o) => ({
+    o,
+    rank: matchRank(query, [o.city, nameOf(o.city), o.country, nameOf(o.country)], [o.id]),
+  }))
+    .filter((x) => x.rank !== null)
+    .sort((a, b) => a.rank - b.rank || collator.compare(nameOf(a.o.country), nameOf(b.o.country)) || collator.compare(nameOf(a.o.city), nameOf(b.o.city)))
+    .map(({ o }) => ({ value: o.id, label: nameOf(o.city), sub: nameOf(o.country), code: o.id, icon: '🏙️' }));
+  const here = state.location
+    ? { value: 'HERE', label: L('loc.option', { city: nameOf(state.location.hub), country: nameOf(state.location.country) }).replace('📍 ', ''), icon: '📍' }
+    : { value: 'LOCATE', label: L('s1.locate').replace('📍 ', ''), sub: L('combo.locateSub'), icon: '📍' };
+  return [here, ...found];
+}
+
+function visitedItems(query) {
+  if (!fold(query)) return [];
+  const out = [];
+  const countries = new Map();
+  for (const d of DESTINATIONS) {
+    const localCity = state.texts?.places[d.id]?.city ?? d.city;
+    const rank = matchRank(query, [d.city, localCity], [d.airport]);
+    if (rank !== null) out.push({ rank, value: localCity, label: localCity, sub: countryOf(d.country), code: d.airport, icon: ICONS[d.landscapes[0]] ?? '📍' });
+    for (const c of d.country.split(' / ')) countries.set(c, (countries.get(c) ?? 0) + 1);
+  }
+  for (const [c, n] of countries) {
+    const rank = matchRank(query, [c, nameOf(c)]);
+    if (rank !== null) out.push({ rank: rank - 0.5, value: nameOf(c), label: nameOf(c), sub: L('combo.country', { n }), icon: '🌐' });
+  }
+  return out
+    .filter((x) => !state.visited.some((v) => fold(v) === fold(x.value)))
+    .sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label))
+    .slice(0, 8);
+}
+
+function initSearchBoxes() {
+  combobox({
+    input: $('#originInput'),
+    list: $('#originList'),
+    items: originItems,
+    openOnFocus: true,
+    onPick: (it) => {
+      $('#originInput').blur();
+      if (it.value === 'LOCATE') {
+        locate();
+        return;
+      }
+      $('#origin').value = it.value;
+      $('#origin').dispatchEvent(new Event('change'));
+    },
+  });
+  $('#originInput').addEventListener('blur', () => setTimeout(syncOriginInput, 150));
+  combobox({
+    input: $('#visitedInput'),
+    list: $('#visitedList'),
+    items: visitedItems,
+    onPick: (it) => addVisited(it.value),
+  });
+}
+
+// The search box shows the chosen home city unless someone is typing in it.
+function syncOriginInput() {
+  const box = $('#originInput');
+  if (!box || document.activeElement === box) return;
+  const opt = $('#origin').selectedOptions[0];
+  box.value = opt ? opt.textContent : '';
+}
+
 function updateSummary() {
+  syncOriginInput();
   const kids = state.childAges.length;
   const who = L(state.adults > 1 ? 'sum.adults' : 'sum.adults1', { n: state.adults }) + (kids ? `, ${L(kids > 1 ? 'sum.children' : 'sum.child1', { n: kids })}` : '');
   const origin = $('#origin').value === 'HERE' ? L('sum.yourLocation') : nameOf(ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '');
@@ -655,13 +800,14 @@ function resultCard(r, i, trip) {
           <span class="rank">#${i + 1} · ${ICONS[r.region] ?? ''} ${esc(L(`region.${r.region}`))}</span>
           <h3>${esc(r.city)}</h3>
           <div class="where">${esc(r.country)}</div>
-          ${r.weather ? `<div class="wx" title="${esc(weatherTitle(r.weather, trip.month))}">${weatherText(r.weather)}</div>` : ''}
+          ${!r.multi && r.weather ? `<div class="wx" title="${esc(weatherTitle(r.weather, trip.month))}">${weatherText(r.weather)}</div>` : ''}
+          ${r.multi ? `<div class="wx">🧭 ${esc(L('multi.badge', { n: r.stops.length }))}</div>` : ''}
         </div>
       </div>
       <div class="ring" style="--p:${r.score}" title="${esc(L('res.matchTitle'))}"><span>${r.score}<small>${esc(L('res.match'))}</small></span></div>
     </div>
     <div class="result-body">
-      <p class="sum">${esc(r.summary)}</p>
+      ${r.multi ? routeHtml(r, trip) : `<p class="sum">${esc(r.summary)}</p>`}
       <div class="pills">${pills}</div>
     </div>
     <div class="kpis">
@@ -710,6 +856,8 @@ function resultCard(r, i, trip) {
               .map(
                 (o) => `<li class="row"><span>${L(o.mode === 'train' ? 'info.train' : 'info.flight')} · ~${hrs(o.hours)}<br><span class="muted">${esc(o.note)}${o.mode === r.transport.chosen ? ` · ${esc(L('info.inBudget'))}` : ''}</span></span><span class="num">${money(o.total)}</span></li>`,
               )
+              .join('')}${(r.hops ?? [])
+              .map((h) => `<li class="row"><span>${HOP_ICONS[h.mode]} ${esc(h.from)} → ${esc(h.to)} · ~${hrs(h.hours)}<br><span class="muted">${esc(L(`hop.${h.mode}`))} · ${h.km} km</span></span><span class="num">${money(h.total)}</span></li>`)
               .join('')}</ul>
             <h4>${esc(L('info.stay'))}</h4>
             <ul><li class="row"><span>${esc(L(r.stay.rooms > 1 ? 'info.rooms' : 'info.rooms1', { n: r.stay.rooms, nights: r.stay.nights }))}<br><span class="muted">${esc(r.stay.kind)}</span></span><span class="num">${esc(L('info.night', { price: money(r.stay.nightlyRate) }))}</span></li></ul>
@@ -724,11 +872,30 @@ function resultCard(r, i, trip) {
       <div class="links">
         <a class="ghost-btn" href="${esc(r.links.flights)}" target="_blank" rel="noopener">${L('link.flights')}</a>
         ${r.transport.options.some((o) => o.mode === 'train') ? `<a class="ghost-btn" href="${esc(r.links.train)}" target="_blank" rel="noopener">${L('link.trains')}</a>` : ''}
-        <a class="ghost-btn" href="${esc(r.links.hotels)}" target="_blank" rel="noopener">${L('link.hotels')}</a>
+        ${
+          r.multi
+            ? r.stops.map((s) => `<a class="ghost-btn" href="${esc(s.links.hotels)}" target="_blank" rel="noopener">🏨 ${esc(s.city.replace(/\s*\(.*\)/, ''))}</a>`).join('')
+            : `<a class="ghost-btn" href="${esc(r.links.hotels)}" target="_blank" rel="noopener">${L('link.hotels')}</a>`
+        }
         <a class="ghost-btn" href="${esc(r.links.tours)}" target="_blank" rel="noopener">${L('link.tours')}</a>
       </div>
     </div>
   </article>`;
+}
+
+const HOP_ICONS = { ground: '🚆', ferry: '⛴️', flight: '✈️' };
+
+// The stops of a multi-stop trip, with days, weather and how to get from one to the next.
+function routeHtml(r, trip) {
+  return `<ol class="route">${r.stops
+    .map((s, i) => {
+      const h = r.hops[i - 1];
+      const hopLine = h ? `<li class="hop">${HOP_ICONS[h.mode]} ${esc(L(`hop.${h.mode}`))} · ~${hrs(h.hours)} · ${money(h.total)}</li>` : '';
+      return `${hopLine}<li class="stop"><div class="stop-head"><b>${esc(s.city)}</b> <span class="muted">${esc(s.country)} · ${esc(L('sum.days', { n: s.days }))}</span></div>
+        ${s.weather ? `<div class="stop-wx" title="${esc(weatherTitle(s.weather, trip.month))}">${weatherText(s.weather)}</div>` : ''}
+        <p class="sum">${esc(s.summary)}</p></li>`;
+    })
+    .join('')}</ol>`;
 }
 
 function breakdownHtml(r) {
