@@ -1,6 +1,6 @@
 // HolidayScanner front end. The planning engine runs right here in the browser, so the same files
 // work from the local dev server, from GitHub Pages and offline as an installed app.
-import { search, resolveOrigin, STYLES } from './src/engine.js';
+import { search, resolveOrigin, STYLES, PASSPORTS, VISA_DATE } from './src/engine.js';
 import { DESTINATIONS, INTERESTS, LANDSCAPES, REGIONS } from './src/data/destinations.js';
 import { ORIGINS, originForTimeZone } from './src/data/origins.js';
 import { t, monthName } from './src/i18n.js';
@@ -15,6 +15,7 @@ const PARTS = [
   { key: 'localTransport', color: 'var(--c6)' },
   { key: 'excursions', color: 'var(--c4)' },
   { key: 'extras', color: 'var(--c5)' },
+  { key: 'pet', color: 'var(--c7)' },
 ];
 const ICONS = {
   beach: '🏖️', mountains: '🏔️', city: '🏙️', island: '🏝️', lake: '🛶', countryside: '🌾', desert: '🏜️',
@@ -231,9 +232,29 @@ async function init() {
 }
 
 // Everything built from data, in the current language. Keeps whatever the person already picked.
+// Passports, named in the page language and sorted by name.
+function buildPassports() {
+  const sel = $('#passport');
+  const keep = sel.value || state.passport || '';
+  const names = new Intl.DisplayNames([state.lang], { type: 'region' });
+  const list = PASSPORTS.map((code) => [code, names.of(code)]).sort((a, b) => a[1].localeCompare(b[1], state.lang));
+  sel.innerHTML = `<option value="">${esc(L('visa.notSet'))}</option>` + list.map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join('');
+  sel.value = keep;
+  syncVisa();
+}
+
+// The visa choice only matters once a passport is picked.
+function syncVisa() {
+  const on = Boolean($('#passport').value);
+  $('#visaField').hidden = !on;
+  $('#visaHint').textContent = on ? `${L(`visa.hint.${checked('visa')[0]}`)} ${L('visa.source', { date: new Date(VISA_DATE).toLocaleDateString(state.lang === 'de' ? 'de-DE' : 'en-GB', { month: 'long', year: 'numeric' }) })}` : '';
+  $('#petHint').hidden = !checked('pet')[0];
+}
+
 function buildLists() {
   const picked = $$('#planner input:checked').map((i) => `${i.name}=${i.value}`);
   const origin = $('#origin').value;
+  buildPassports();
   const countries = new Set(DESTINATIONS.flatMap((d) => d.country.split(' / ')));
   $('#heroStats').innerHTML = [
     `🗺️ ${L('hero.destinations', { n: DESTINATIONS.length })}`,
@@ -287,6 +308,11 @@ function bind() {
     updateSummary();
   });
   $('#locateBtn').addEventListener('click', locate);
+  $$('input[name=pet], input[name=visa]').forEach((r) => r.addEventListener('change', () => (syncVisa(), updateSummary())));
+  $('#passport').addEventListener('change', () => {
+    state.passport = $('#passport').value;
+    syncVisa();
+  });
 
   $$('[data-step]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -572,7 +598,8 @@ function updateSummary() {
   const origin = $('#origin').value === 'HERE' ? L('sum.yourLocation') : nameOf(ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '');
   const days = tripDays();
   const stops = state.stops && state.stops !== 'any' ? ` · ${L(state.stops === '1' ? 'sum.stops1' : 'sum.stops', { n: state.stops })}` : '';
-  $('#summaryLine').textContent = `${days ? `${L('sum.days', { n: days })} · ` : ''}${who}${stops} · ${L('sum.from', { place: origin })}`;
+  const pet = { dog: ' 🐕', cat: ' 🐈' }[checked('pet')[0]] ?? '';
+  $('#summaryLine').textContent = `${days ? `${L('sum.days', { n: days })} · ` : ''}${who}${pet}${stops} · ${L('sum.from', { place: origin })}`;
 }
 
 function collect() {
@@ -594,6 +621,10 @@ function collect() {
     style: checked('style')[0],
     transport: checked('transport')[0],
     stops: state.stops === 'any' ? 'any' : Number(state.stops),
+    pet: checked('pet')[0] || null,
+    passport: $('#passport').value || null,
+    visa: checked('visa')[0],
+    schengen: $('#schengen').checked,
     // The engine works in EUR, whatever currency the page shows.
     maxBudgetPerPerson: $('#maxBudget').value ? Math.round(toEur(Number($('#maxBudget').value))) : null,
     limit: 60,
@@ -632,6 +663,14 @@ function restore() {
   set('visitedMode', req.visitedMode);
   set('style', req.style);
   set('transport', req.transport);
+  set('pet', req.pet ?? '');
+  set('visa', req.visa);
+  $('#schengen').checked = Boolean(req.schengen);
+  if (req.passport) {
+    state.passport = req.passport;
+    $('#passport').value = req.passport;
+  }
+  syncVisa();
   if (req.stops) state.stops = String(req.stops);
   (req.regions ?? []).forEach((v) => set('region', v));
   (req.landscapes ?? []).forEach((v) => set('landscape', v));
@@ -770,7 +809,11 @@ function renderResults() {
     : `${fmtDate(trip.start)} – ${fmtDate(trip.end)} · ${L('res.daysShort', { days: trip.days })}`;
   const kids = trip.children ? ` + ${L(trip.children > 1 ? 'sum.children' : 'sum.child1', { n: trip.children })}` : '';
   const n = state.data.skippedVisited;
-  const skipped = n ? ` · ${L(n > 1 ? 'res.hidden' : 'res.hidden1', { n })}` : '';
+  const { skippedPet, skippedVisa } = state.data;
+  const skipped =
+    (n ? ` · ${L(n > 1 ? 'res.hidden' : 'res.hidden1', { n })}` : '') +
+    (skippedPet ? ` · ${L('res.petHidden', { n: skippedPet })}` : '') +
+    (skippedVisa ? ` · ${L('res.visaHidden', { n: skippedVisa })}` : '');
   const from = trip.toHubKm > 40 ? L('res.fromHere', { hub: trip.departureHub, km: trip.toHubKm }) : L('res.fromHub', { hub: trip.departureHub });
   const hasBudget = state.data.results.some((r) => r.overBudget) || $('#maxBudget').value;
 
@@ -847,6 +890,8 @@ function resultCard(r, i, trip) {
       .filter((x) => x !== L('why.festival', { name: r.festivals[0]?.name }) && x !== L('why.bestMonth', { month: monthOf(trip.month) }))
       .map((x) => `<span class="pill">${esc(x)}</span>`),
     r.overBudget ? `<span class="pill warn">${esc(L('res.over'))}</span>` : '',
+    r.visa ? `<span class="pill ${r.visa.level <= 1 ? 'good' : r.visa.level >= 3 ? 'warn' : ''}">🛂 ${esc(r.visa.label)}</span>` : '',
+    r.pet ? `<span class="pill ${{ easy: 'good', papers: '', prep: 'warn' }[r.pet.level]}">🐾 ${esc(L(`pet.short.${r.pet.level}`))}</span>` : '',
   ].join('');
 
   return `<article class="card result" id="res-${r.id}" style="animation-delay:${Math.min(i, 6) * 40}ms">
@@ -866,6 +911,7 @@ function resultCard(r, i, trip) {
     <div class="result-body">
       ${r.multi ? routeHtml(r, trip) : `<p class="sum">${esc(r.summary)}</p>`}
       <div class="pills">${pills}</div>
+      ${r.pet ? `<p class="pet-note">🐾 ${esc(r.pet.note)}</p>` : ''}
     </div>
     <div class="kpis">
       <div class="kpi main"><b data-total>${money(r.total)}</b><span>${esc(L('kpi.total', { days: trip.days }))}</span></div>
@@ -957,8 +1003,9 @@ function routeHtml(r, trip) {
 
 function breakdownHtml(r) {
   const total = Object.values(r.breakdown).reduce((a, b) => a + b, 0) || 1;
-  const bar = PARTS.map((p) => `<i style="width:${(r.breakdown[p.key] / total) * 100}%;background:${p.color}" title="${esc(L(`part.${p.key}`))}"></i>`).join('');
-  const rows = PARTS.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${esc(L(`part.${p.key}`))}</span><span class="num">${money(r.breakdown[p.key])}</span></li>`).join('');
+  const parts = PARTS.filter((p) => p.key in r.breakdown);
+  const bar = parts.map((p) => `<i style="width:${(r.breakdown[p.key] / total) * 100}%;background:${p.color}" title="${esc(L(`part.${p.key}`))}"></i>`).join('');
+  const rows = parts.map((p) => `<li class="row"><span><span class="dot" style="background:${p.color}"></span>${esc(L(`part.${p.key}`))}</span><span class="num">${money(r.breakdown[p.key])}</span></li>`).join('');
   return `<div class="bar">${bar}</div><ul>${rows}<li class="row"><b>${esc(L('b.total'))}</b><b class="num">${money(r.total)}</b></li></ul>`;
 }
 

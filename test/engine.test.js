@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { search, resolveTrip, travellerKind, InputError } from '../src/engine.js';
+import { search, resolveTrip, travellerKind, InputError, visaFor, petRule } from '../src/engine.js';
 
 const TODAY = new Date('2026-12-10T12:00:00Z');
 const base = {
@@ -274,4 +274,61 @@ test('the traveller can choose 1 to 4 stops', () => {
   assert.ok(!mix || one[0].score >= mix.score);
   assert.throws(() => run(3, 9), (e) => e instanceof InputError && e.key === 'err.stops');
   assert.ok(run(2, 8).results.length, '2 stops work from 8 days');
+});
+
+test('visa rules come from the passport and the length of stay', () => {
+  assert.equal(visaFor('DE', 'France', 10).kind, 'free');
+  assert.equal(visaFor('IN', 'India', 10).kind, 'home');
+  assert.equal(visaFor('IN', 'Germany', 10).kind, 'required');
+  assert.equal(visaFor('IN', 'Germany', 10, true).kind, 'schengen', 'a Schengen permit covers Germany');
+  assert.equal(visaFor('IN', 'United Kingdom', 10, true).kind, 'required', 'but not the UK');
+  // A place in two countries: the stricter rule counts.
+  const level = (c) => visaFor('IN', c, 7).level;
+  assert.equal(level('Chile / Argentina'), Math.max(level('Chile'), level('Argentina')));
+  assert.equal(visaFor('DE', 'Chile / Argentina', 7).level, 0);
+  // Visa-free days shorter than the stay mean a visa after all.
+  assert.equal(visaFor('DE', 'Japan', 10).level, 0);
+  assert.equal(visaFor('DE', 'Japan', 200).kind, 'short');
+  assert.equal(visaFor('DE', 'Japan', 200).level, 3);
+});
+
+test('the visa choice filters the results', () => {
+  const run = (visa) => search({ ...base, passport: 'IN', visa, stops: 1 }, TODAY);
+  const free = run('free');
+  const easy = run('easy');
+  const any = run('any');
+  assert.ok(free.matched < easy.matched && easy.matched < any.matched, 'stricter choice, fewer results');
+  assert.ok(free.results.every((r) => r.visa.level <= 1));
+  assert.ok(easy.results.every((r) => r.visa.level <= 2));
+  assert.ok(any.results.some((r) => r.visa.level === 3), 'show all keeps places that need a visa, marked');
+  assert.ok(easy.skippedVisa > 0);
+  // Without a passport nothing is filtered or marked.
+  const none = search({ ...base, stops: 1 }, TODAY);
+  assert.equal(none.skippedVisa, 0);
+  assert.ok(none.results.every((r) => r.visa === null));
+});
+
+test('multi-stop routes respect the visa choice for every stop', () => {
+  const { results } = search({ ...base, passport: 'IN', visa: 'free', stops: 2, dates: { mode: 'flexible', month: 5, days: 14 } }, TODAY);
+  assert.ok(results.length > 0);
+  assert.ok(results.every((r) => r.visa.level <= 1));
+});
+
+test('a pet leaves out quarantine countries and adds its costs', () => {
+  const plain = search({ ...base, stops: 1 }, TODAY);
+  const dog = search({ ...base, stops: 1, pet: 'dog' }, TODAY);
+  assert.ok(dog.skippedPet > 0 && dog.matched < plain.matched);
+  const banned = ['sydney', 'queenstown', 'maldives', 'japan', 'hawaii', 'kauai', 'iceland'];
+  assert.ok(dog.results.every((r) => !banned.includes(r.id)), 'no quarantine or no-dog places');
+  for (const r of dog.results.slice(0, 10)) {
+    assert.ok(r.breakdown.pet > 0, 'pet costs are priced');
+    assert.equal(r.total, Object.values(r.breakdown).reduce((a, b) => a + b, 0));
+    assert.ok(r.pet.note);
+  }
+  assert.equal(petRule('dog', { id: 'x', country: 'France' }, { country: 'Germany' }).level, 'easy');
+  assert.equal(petRule('dog', { id: 'x', country: 'Thailand' }, { country: 'Germany' }).level, 'prep');
+  assert.equal(petRule('dog', { id: 'x', country: 'United States' }, { country: 'Germany' }).level, 'papers');
+  assert.equal(petRule('dog', { id: 'x', country: 'Maldives' }, { country: 'Germany' }).level, 'no');
+  assert.equal(petRule('cat', { id: 'x', country: 'Maldives' }, { country: 'Germany' }).level, 'prep');
+  assert.equal(petRule('dog', { id: 'goa', country: 'India' }, { country: 'India' }).level, 'easy', 'at home it is easy');
 });

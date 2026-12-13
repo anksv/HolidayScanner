@@ -109,6 +109,48 @@ npm run preview  # serves dist/ on http://localhost:4322
 
    Sort by best match, lowest total, lowest per person, shortest journey or driest weather.
 
+## Travelling with a pet
+
+Under the travellers, **No pet / 🐕 Dog / 🐈 Cat**. With a pet, the search:
+
+- **leaves out** places with quarantine or months of permits (Australia, New Zealand, Japan,
+  Iceland, Singapore, Hong Kong, Taiwan, Hawaii, Mauritius, Seychelles, Fiji, French Polynesia,
+  Cook Islands) and, for dogs, the Maldives, which bans them;
+- **prices the pet in**: its fares (about €12 by train or ferry; €60–250 each way by air,
+  depending on distance), €15 a night at the hotel for a dog or €10 for a cat, and €150–250 for vet
+  papers outside the EU pet-passport area;
+- **ranks** places reachable by car or train higher, because flying a pet means crates, fees and
+  hours in the hold;
+- **marks** each result: *Easy* (EU pet passport is enough, or travel within your own country),
+  *Paperwork* (health certificate and import rules), or *Plan 3+ months* (coming back to the EU
+  from a country it does not list as low-rabies needs an antibody test first). Dogs going to
+  Finland, Ireland, Malta, Norway or the UK get the tapeworm-treatment reminder.
+
+The rules are deliberately coarse and live in `src/data/pets.js`; each card asks people to check the
+official rules before booking.
+
+## Passport and visas
+
+Pick **your passport** (all 199, named in the page language) and which entry rules are fine:
+
+| Choice | Shows |
+| --- | --- |
+| 🛂 No visa | visa-free places, and those with an online travel authorisation (ETA, ESTA, …) |
+| e-Visa OK (default) | also e-visa and visa on arrival: nothing that needs an embassy |
+| Show all | everything, with the visa marked on each result |
+
+The visa-free days count: 30 visa-free days are not enough for a 35-day stay. On a multi-stop
+trip each country is checked for the days spent there, so a 14-day visa-free country can still
+be one stop of a longer trip. **I hold a Schengen residence permit or visa** treats the Schengen area
+(and Cyprus) as visa-free for up to 90 days, which is what matters for, say, an Indian passport
+holder living in Germany. The results header says how many places a pet or a visa left out.
+
+The data comes from the open [Passport Index dataset](https://github.com/ilyankou/passport-index-dataset)
+(MIT licence); `node scripts/visa.js` refreshes it into `src/data/visa.js`, and the page shows its
+date. Puerto Rico, Curaçao and French Polynesia borrow the rules of the US, the Netherlands and
+France; the Cook Islands give every visitor 31 days. Entry rules change, so it is a filter, not
+legal advice.
+
 ## Map view
 
 Above the results, **☰ List | 🗺️ Map** switches to a map of the same results (the choice is
@@ -185,6 +227,7 @@ The trip length drives the stay, food, local transport and extras, and how many 
 server.js                 zero-dependency dev server (+ optional JSON API), opens the browser
 scripts/build.js          builds the static site into dist/ for GitHub Pages
 scripts/climate.js        downloads the weather data into src/data/climate.js
+scripts/visa.js           downloads the visa rules into src/data/visa.js
 .github/workflows/        GitHub Pages deployment
 src/engine.js             ranking and budget calculation (pure functions, runs in the browser)
 src/i18n.js               English and German text for the page and the engine
@@ -198,6 +241,9 @@ src/data/more.js          more of Asia, Africa, the Middle East and Oceania
 src/data/origins.js       home cities you can travel from
 src/data/climate.js       typical monthly weather per destination (generated)
 src/data/de-places.js     German destination texts and country / city names
+src/data/countries.js     ISO codes for the catalogue's country names, and the Schengen area
+src/data/visa.js          what each passport needs for each destination country (generated)
+src/data/pets.js          pet travel rules by country
 public/                   the web page (plain HTML, CSS and JavaScript)
 public/manifest.webmanifest, public/sw.js, public/icons/   installable app + offline support
 test/engine.test.js       tests, run with `npm test`
@@ -229,6 +275,8 @@ NO_OPEN=1 npm start  # do not open a browser
 2. Fetch its weather: `node scripts/climate.js` (only places missing from `climate.js`).
 3. Add its German texts to `src/data/de-places.js` under the same id (and the country's German name
    in `DE_NAMES` if it is new).
+4. If the country is new: add its ISO code to `src/data/countries.js`, run `node scripts/visa.js`,
+   and check `src/data/pets.js` for its pet rules.
 
 `npm test` checks every entry: unique id, airport code, coordinates, region, landscapes, months,
 festivals, costs, excursions, weather, and that the German texts match its shape.

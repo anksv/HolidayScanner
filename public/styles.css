@@ -19,6 +19,7 @@
   --c4: #8a5cb8;
   --c5: #c4515f;
   --c6: #7c8a86;
+  --c7: #a0703c;
   --radius: 18px;
   --radius-sm: 12px;
   --shadow: 0 1px 2px rgb(16 40 36 / 6%), 0 8px 24px rgb(16 40 36 / 7%);
@@ -49,6 +50,7 @@
     --c4: #ad86d8;
     --c5: #e07784;
     --c6: #8f9c98;
+    --c7: #c9935a;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%);
     --shadow-lg: 0 12px 40px rgb(0 0 0 / 45%);
     --hero: linear-gradient(160deg, #0a3f52 0%, #0d5550 55%, #115f4f 100%);
@@ -1386,4 +1388,11 @@ button.primary:disabled {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ---------- pets & visas ---------- */
+.pet-note {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
 }

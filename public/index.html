@@ -132,6 +132,31 @@
             </div>
           </div>
           <div id="childAges" class="ages"></div>
+
+          <div class="field">
+            <span class="label" data-i18n="pet.label">Travelling with a pet?</span>
+            <div class="segmented" role="radiogroup" aria-label="Travelling with a pet?" data-i18n-aria="pet.label">
+              <label><input type="radio" name="pet" value="" checked /> <span data-i18n="pet.none">No pet</span></label>
+              <label><input type="radio" name="pet" value="dog" /> <span data-i18n="pet.optDog">🐕 Dog</span></label>
+              <label><input type="radio" name="pet" value="cat" /> <span data-i18n="pet.optCat">🐈 Cat</span></label>
+            </div>
+            <p class="hint" id="petHint" data-i18n="pet.hint" hidden></p>
+          </div>
+
+          <label class="field">
+            <span class="label" data-i18n="visa.passport">Your passport</span>
+            <select id="passport"></select>
+          </label>
+          <div class="field" id="visaField" hidden>
+            <span class="label" data-i18n="visa.label">Visa</span>
+            <div class="segmented small" role="radiogroup" aria-label="Which visas are fine" data-i18n-aria="visa.group">
+              <label><input type="radio" name="visa" value="free" /> <span data-i18n="visa.optFree">🛂 No visa</span></label>
+              <label><input type="radio" name="visa" value="easy" checked /> <span data-i18n="visa.optEasy">e-Visa OK</span></label>
+              <label><input type="radio" name="visa" value="any" /> <span data-i18n="visa.optAny">Show all</span></label>
+            </div>
+            <label class="toggle"><input type="checkbox" id="schengen" /> <span data-i18n="visa.schengenOpt">I hold a Schengen residence permit or visa</span></label>
+            <p class="hint" id="visaHint"></p>
+          </div>
         </section>
 
         <section class="card" id="step2">

@@ -5,6 +5,9 @@
 import { DESTINATIONS, REGIONS } from './data/destinations.js';
 import { ORIGINS } from './data/origins.js';
 import { CLIMATE } from './data/climate.js';
+import { VISA, VISA_COLUMNS, VISA_DATE } from './data/visa.js';
+import { isoOf, SCHENGEN } from './data/countries.js';
+import { PET_ZONE, TAPEWORM, STRICT, NO_DOGS, EU_LISTED, STRICT_PLACES } from './data/pets.js';
 import { t, monthName } from './i18n.js';
 
 // Language of the text the engine writes (reasons, notes, deals, errors), set per call. Destination
@@ -217,8 +220,9 @@ function chooseTransport(options, preference) {
   if (preference === 'flight' || !train) return flight;
   if (preference === 'train') return train;
   // "any": cheaper wins, but do not send people on a very long train ride to save a little.
-  if (train.hours > 10 && train.total > flight.total * 0.7) return flight;
-  return train.total <= flight.total ? train : flight;
+  const cost = (o) => o.total + (o.petFee ?? 0);
+  if (train.hours > 10 && cost(train) > cost(flight) * 0.7) return flight;
+  return cost(train) <= cost(flight) ? train : flight;
 }
 
 function accommodation(dest, ctx) {
@@ -337,6 +341,63 @@ function links(origin, dest, ctx, stay) {
 }
 
 // Where the trip starts. Either a home city from ORIGINS, or the traveller's own coordinates, in
+// ---------- visas ----------
+// What a passport needs for a stay of `days` in a destination country, from src/data/visa.js.
+// level: 0 nothing, 1 an online travel authorisation (ETA), 2 e-visa or visa on arrival,
+// 3 a visa (including a stay longer than the visa-free days), 4 no entry.
+export const PASSPORTS = Object.keys(VISA);
+export { VISA_DATE };
+const VISA_KIND = { h: ['home', 0], f: ['free', 0], t: ['eta', 1], e: ['evisa', 2], a: ['arrival', 2], r: ['required', 3], x: ['banned', 4] };
+const visaRows = new Map();
+// `schengen`: the traveller holds a Schengen residence permit or visa, which covers up to 90 days in
+// the Schengen area whatever the passport says.
+export function visaFor(passport, country, days, schengen = false) {
+  if (!VISA[passport]) return null;
+  if (!visaRows.has(passport)) visaRows.set(passport, VISA[passport].split(','));
+  const row = visaRows.get(passport);
+  let worst = null;
+  for (const iso of isoOf(country)) {
+    const code = row[VISA_COLUMNS.indexOf(iso)];
+    if (code === undefined) continue;
+    const n = Number(code);
+    const v = schengen && SCHENGEN.has(iso) && code !== 'h' && code !== 'f' ? (days > 90 ? { kind: 'short', days: 90, level: 3 } : { kind: 'schengen', level: 0 }) : Number.isInteger(n) ? (days > n ? { kind: 'short', days: n, level: 3 } : { kind: 'free', days: n, level: 0 }) : { kind: VISA_KIND[code][0], level: VISA_KIND[code][1] };
+    if (!worst || v.level > worst.level) worst = v;
+  }
+  return worst;
+}
+const VISA_MAX_LEVEL = { free: 1, easy: 2, any: 3 };
+const visaLabel = (v) => tr(v.kind === 'free' && v.days ? 'visa.freeDays' : `visa.${v.kind}`, { days: v.days });
+
+// ---------- pets ----------
+// How hard it is to bring a dog or cat (see src/data/pets.js). level: easy (pet passport, drive or
+// train), papers (health certificate and a flight), prep (also a rabies antibody test three months
+// before), strict (quarantine or months of permits) or no (not allowed).
+const PET_LEVELS = ['easy', 'papers', 'prep', 'strict', 'no'];
+export function petRule(pet, dest, origin) {
+  if (!pet) return null;
+  const isos = isoOf(dest.country);
+  const home = isoOf(origin.country)[0];
+  if (pet === 'dog' && isos.some((i) => NO_DOGS.has(i))) return { level: 'no' };
+  if (STRICT_PLACES.has(dest.id) || isos.some((i) => STRICT.has(i))) return { level: 'strict' };
+  const domestic = isos.every((i) => i === home);
+  if (domestic || (PET_ZONE.has(home) && isos.every((i) => PET_ZONE.has(i)))) {
+    return { level: 'easy', tapeworm: pet === 'dog' && !domestic && isos.some((i) => TAPEWORM.has(i)) };
+  }
+  return { level: PET_ZONE.has(home) && isos.some((i) => !EU_LISTED.has(i)) ? 'prep' : 'papers' };
+}
+const worstPet = (rules) => rules.reduce((a, b) => (PET_LEVELS.indexOf(b.level) > PET_LEVELS.indexOf(a.level) ? b : a));
+// A pet's fare one way: trains and ferries charge a small fee, airlines a lot more on long flights.
+function petFare(mode, km) {
+  if (mode !== 'flight') return 12;
+  return km < 1500 ? 60 : km < 4500 ? 120 : 250;
+}
+const PET_NIGHT = { dog: 15, cat: 10 };
+const PET_PAPERS = { easy: 0, papers: 150, prep: 250 };
+function petNote(pet, rule) {
+  const kind = tr(`pet.${pet}`);
+  return tr(`pet.note.${rule.level}`, { pet: kind }) + (rule.tapeworm ? ' ' + tr('pet.tapeworm') : '');
+}
+
 // which case flights leave from the nearest hub and the trip to it is priced in.
 export function resolveOrigin(req) {
   if (req.lang) setLang(req.lang);
@@ -384,6 +445,12 @@ function validate(req) {
     // How many places to visit: 1–4, or 'any' for the best mix for the trip length.
     stops: [1, 2, 3, 4].includes(Number(req.stops)) ? Number(req.stops) : 'any',
     regions: Array.isArray(req.regions) ? req.regions.filter((r) => REGIONS.some((x) => x.id === r)) : [],
+    pet: ['dog', 'cat'].includes(req.pet) ? req.pet : null,
+    // Passport (ISO code) and which entry rules are fine: 'free' (no visa), 'easy' (also e-visa or
+    // visa on arrival) or 'any' (show everything, a visa needed is only marked).
+    passport: VISA[req.passport] ? req.passport : null,
+    visa: VISA_MAX_LEVEL[req.visa] ? req.visa : 'easy',
+    schengen: Boolean(req.schengen),
   };
 }
 
@@ -408,6 +475,8 @@ export function search(req, today = new Date(), texts = null) {
 
   const singles = [];
   let skippedVisited = 0;
+  let skippedPet = 0;
+  let skippedVisa = 0;
   for (const raw of DESTINATIONS) {
     const km = distanceKm(input.origin.here ?? input.origin, raw);
     if (km < 150) continue; // that is home, not a holiday
@@ -418,12 +487,25 @@ export function search(req, today = new Date(), texts = null) {
       skippedVisited++;
       continue;
     }
-    singles.push({ raw, dest, km, ...evaluate(raw, dest, km, env, trip.days, trip.nights, true) });
+    const pet = petRule(input.pet, raw, input.origin);
+    if (pet && (pet.level === 'strict' || pet.level === 'no')) {
+      skippedPet++;
+      continue;
+    }
+    // Visa: a place that needs too much for this passport is left out. One whose visa-free days are
+    // shorter than the whole trip can still be a stop on a multi-stop trip.
+    const visa = input.passport ? visaFor(input.passport, raw.country, trip.days, input.schengen) : null;
+    const shortStay = visa?.kind === 'short' && visaFor(input.passport, raw.country, MIN_DAYS_PER_STOP, input.schengen).level <= VISA_MAX_LEVEL[input.visa];
+    if (visa && visa.level > VISA_MAX_LEVEL[input.visa] && !shortStay) {
+      skippedVisa++;
+      continue;
+    }
+    singles.push({ raw, dest, km, solo: !shortStay || visa.level <= VISA_MAX_LEVEL[input.visa], ...evaluate(raw, dest, km, env, trip.days, trip.nights, true) });
   }
 
   const n = input.stops;
   const sizes = n === 'any' ? [trip.days >= MULTI_STOP_MIN_DAYS ? 2 : 0, trip.days >= THREE_STOP_MIN_DAYS ? 3 : 0].filter(Boolean) : n > 1 ? [n] : [];
-  const results = [...(n === 'any' || n === 1 ? singles.map((x) => x.result) : []), ...multiStopTrips(singles, env, sizes)];
+  const results = [...(n === 'any' || n === 1 ? singles.filter((x) => x.solo).map((x) => x.result) : []), ...multiStopTrips(singles, env, sizes)];
   results.sort((a, b) => b.score - a.score || a.total - b.total);
   return {
     trip: {
@@ -441,8 +523,14 @@ export function search(req, today = new Date(), texts = null) {
       adults: input.adults,
       children: input.childAges.length,
       style: input.style,
+      pet: input.pet,
+      passport: input.passport,
+      visa: input.passport ? input.visa : null,
     },
     skippedVisited,
+    skippedPet,
+    skippedVisa,
+    visaDate: input.passport ? VISA_DATE : null,
     matched: results.length,
     results: results.slice(0, input.limit),
   };
@@ -468,6 +556,8 @@ function evaluate(raw, dest, km, env, stopDays, stopNights, scoreBudget) {
     };
 
     const options = transportOptions(input.origin, dest, ctx);
+    const petRuleHere = petRule(input.pet, raw, input.origin);
+    if (input.pet) for (const o of options) o.petFee = 2 * petFare(o.mode, km);
     const transport = chooseTransport(options, input.transport);
     const stay = accommodation(dest, ctx);
     const style = STYLES[input.style];
@@ -500,6 +590,9 @@ function evaluate(raw, dest, km, env, stopDays, stopNights, scoreBudget) {
       excursions: sum('excursions'),
       extras: sum('extras'),
     };
+    // A pet's own costs (fares, pet fees at the hotel, vet papers) count for the whole group.
+    const pet = input.pet ? { stay: PET_NIGHT[input.pet] * stopNights, travel: transport.petFee, papers: PET_PAPERS[petRuleHere.level] } : null;
+    if (pet) breakdown.pet = round(pet.stay + pet.travel + pet.papers);
     const total = Object.values(breakdown).reduce((a, b) => a + b, 0);
     const perPerson = round(total / travellers.length);
     const adultCost = perTraveller.find((p) => p.kind === 'adult').total;
@@ -544,6 +637,14 @@ function evaluate(raw, dest, km, env, stopDays, stopNights, scoreBudget) {
 
     // A long-haul flight eats too much of a short trip.
     const oneWayHours = options.find((o) => o.mode === 'flight').hours;
+    if (petRuleHere) {
+      if (petRuleHere.level === 'easy') score += 4;
+      else score -= petRuleHere.level === 'prep' ? 10 : 4;
+      // Flying with a pet means crates, fees and stress; hours in the hold are hard on it.
+      if (transport.mode === 'flight') score -= km > 4000 ? 15 : 10;
+    }
+    const visa = input.passport ? visaFor(input.passport, raw.country, stopDays, input.schengen) : null;
+    if (visa) score -= [0, 0, 2, 8, 8][visa.level];
     if (oneWayHours > 7 && trip.days < 7) score -= 15;
     else if (oneWayHours > 10 && trip.days < 10) score -= 8;
     // Few people want to spend two weeks or more in one place: multi-stop trips get the edge.
@@ -603,7 +704,12 @@ function evaluate(raw, dest, km, env, stopDays, stopNights, scoreBudget) {
         overBudget,
         deals: deals(dest, ctx, transport, stay, options),
         links: links(input.origin, raw, ctx, stay),
+        pet: petRuleHere ? { level: petRuleHere.level, note: petNote(input.pet, petRuleHere) } : null,
+        visa: visa ? { level: visa.level, label: visaLabel(visa) } : null,
       },
+      pet,
+      petRule: petRuleHere,
+      visa,
       options,
       transport,
       stay,
@@ -687,7 +793,10 @@ function multiStopTrips(singles, env, sizes) {
     for (const x of next) grow([...chain, x], size);
   };
   for (const size of sizes) for (const a of pool.slice(0, 30)) grow([a], size);
-  const out = [...routes.values()].map((stops) => buildMultiStop(order(stops, env.input.origin), env));
+  const { passport, visa } = env.input;
+  const out = [...routes.values()]
+    .map((stops) => buildMultiStop(order(stops, env.input.origin), env))
+    .filter((r) => !passport || r.visa.level <= VISA_MAX_LEVEL[visa]);
   out.sort((a, b) => b.score - a.score);
   // Many routes share a favourite stop: let each place appear in at most two of them, for variety.
   const uses = new Map();
@@ -770,6 +879,29 @@ function buildMultiStop(route, env) {
   });
   const sum = (key) => round(perTraveller.reduce((s, p) => s + p.parts[key], 0));
   const breakdown = { transport: sum('transport'), stay: sum('stay'), food: sum('food'), localTransport: sum('localTransport'), excursions: sum('excursions'), extras: sum('extras') };
+  let petResult = null;
+  if (input.pet) {
+    const rule = worstPet(stops.map((s) => s.ev.petRule));
+    rule.tapeworm = stops.some((s) => s.ev.petRule.tapeworm);
+    breakdown.pet = round(
+      stops.reduce((x, s) => x + s.ev.pet.stay, 0) +
+        first.pet.travel / 2 +
+        last.pet.travel / 2 +
+        hops.reduce((x, h) => x + petFare(h.mode, h.km), 0) +
+        Math.max(...stops.map((s) => s.ev.pet.papers)),
+    );
+    petResult = { level: rule.level, note: petNote(input.pet, rule) };
+  }
+  // Visa: each country with its own rule, for the days spent there.
+  let visa = null;
+  if (input.passport) {
+    const byCountry = new Map();
+    for (const s of stops) byCountry.set(s.raw.country, (byCountry.get(s.raw.country) ?? 0) + s.days);
+    const each = [...byCountry].map(([c, days]) => ({ country: nameOf(c), v: visaFor(input.passport, c, days, input.schengen) }));
+    const level = Math.max(...each.map((x) => x.v.level));
+    const labels = [...new Set(each.map((x) => visaLabel(x.v)))];
+    visa = { level, label: labels.length === 1 ? labels[0] : each.map((x) => `${x.country}: ${visaLabel(x.v)}`).join(' · ') };
+  }
   const total = Object.values(breakdown).reduce((a, b) => a + b, 0);
   const perPerson = round(total / travellers.length);
 
@@ -782,8 +914,10 @@ function buildMultiStop(route, env) {
     reasons.push(tr('why.countries', { n: countries.length }));
   }
   if (trip.days >= 14) score += 4;
+  if (visa && visa.level > Math.max(...stops.map((s) => s.ev.visa.level))) score -= 8;
   const longestHop = Math.max(...hops.map((h) => h.hours));
   if (longestHop > 5) score -= 4;
+  if (input.pet) score -= 3 * hops.filter((h) => h.mode === 'flight').length;
   let overBudget = false;
   if (input.maxBudget) {
     if (perPerson <= input.maxBudget) {
@@ -858,5 +992,7 @@ function buildMultiStop(route, env) {
     overBudget,
     deals: dealList,
     links: { ...stops[0].ev.result.links, flights: flights.toString() },
+    pet: petResult,
+    visa,
   };
 }
