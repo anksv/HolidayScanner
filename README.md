@@ -109,6 +109,21 @@ npm run preview  # serves dist/ on http://localhost:4322
 
    Sort by best match, lowest total, lowest per person, shortest journey or driest weather.
 
+## Map view
+
+Above the results, **☰ List | 🗺️ Map** switches to a map of the same results (the choice is
+remembered). Each result is a numbered pin in sort order, coloured by how well it matches; multi-stop
+routes are dashed lines through their stops; 🏠 marks where the trip starts. The map opens framed on
+the best results around the #1 pick; zoom out for the rest. Tapping a pin shows the name, weather,
+price per person and whole-trip cost, and **Details →** jumps to that result in the list. Sorting
+and *Within budget* apply to the map too.
+
+The map uses [Leaflet](https://leafletjs.com) 1.9.4 (loaded from unpkg with integrity hashes, only
+when the map is first opened) and OpenStreetMap's tiles, with attribution as their tile policy asks.
+It needs a connection; offline the map says so and the list keeps working. For heavy traffic,
+switch the tile URL in `public/app.js` (`renderMap`) to a hosted provider such as MapTiler or
+Stadia Maps.
+
 ## Multi-stop trips
 
 Few people spend two or three weeks in one place. Under the number of days, **How many places?**

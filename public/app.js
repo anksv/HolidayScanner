@@ -30,7 +30,7 @@ const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
 
 // Used until live rates load, and offline. Roughly the ECB rates of December 2026.
 const FALLBACK_RATES = { EUR: 1, USD: 1.09, INR: 100, date: null, live: false };
-const state = { stops: 'any', lang: 'en', texts: null, hint: null, lastReq: null, currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
+const state = { view: 'list', stops: 'any', lang: 'en', texts: null, hint: null, lastReq: null, currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
 // ---------- language ----------
 // English and German. Page and engine text come from src/i18n.js; German destination texts
 // (src/data/de-places.js, ~90 KB) load only when German is picked.
@@ -202,6 +202,7 @@ function store(key, value) {
 
 async function init() {
   initTheme();
+  if (store(VIEW_KEY) === 'map') state.view = 'map';
   state.lang = defaultLanguage();
   state.texts = await loadTexts(state.lang).catch(() => null);
   if (!state.texts) state.lang = 'en';
@@ -788,12 +789,29 @@ function renderResults() {
         <a class="ghost-btn" href="#step1">${esc(L('res.edit'))}</a>
       </div>
     </div>
-    <div id="cards">${
+    ${
       list.length
-        ? list.slice(0, state.shown).map((r, i) => resultCard(r, i, trip)).join('')
-        : `<p class="empty">${esc(L('res.empty'))}</p>`
-    }</div>
-    ${list.length > state.shown ? `<div class="more-wrap"><button type="button" class="ghost-btn" id="showMore">${esc(L('res.more', { n: Math.min(PAGE, list.length - state.shown) }))}</button></div>` : ''}`;
+        ? `<div class="segmented small view-switch" role="radiogroup" aria-label="${esc(L('view.label'))}">
+        <label><input type="radio" name="view" value="list" ${state.view === 'list' ? 'checked' : ''}/> ${esc(L('view.list'))}</label>
+        <label><input type="radio" name="view" value="map" ${state.view === 'map' ? 'checked' : ''}/> ${esc(L('view.map'))}</label>
+      </div>`
+        : ''
+    }
+    ${
+      state.view === 'map' && list.length
+        ? `<div id="resultsMap" class="results-map" role="region" aria-label="${esc(L('view.map'))}"><p class="map-msg">${esc(L('map.loading'))}</p></div><p class="map-note muted">${esc(L('map.note', { n: list.length }))}</p>`
+        : `<div id="cards">${
+            list.length ? list.slice(0, state.shown).map((r, i) => resultCard(r, i, trip)).join('') : `<p class="empty">${esc(L('res.empty'))}</p>`
+          }</div>
+    ${list.length > state.shown ? `<div class="more-wrap"><button type="button" class="ghost-btn" id="showMore">${esc(L('res.more', { n: Math.min(PAGE, list.length - state.shown) }))}</button></div>` : ''}`
+    }`;
+  $$('input[name=view]').forEach((r) =>
+    r.addEventListener('change', () => {
+      state.view = r.value;
+      store(VIEW_KEY, state.view);
+      renderResults();
+    }),
+  );
 
   $('#sortBy').value = state.sort;
   $('#sortBy').addEventListener('change', (e) => {
@@ -808,7 +826,8 @@ function renderResults() {
     state.shown += PAGE;
     renderResults();
   });
-  list.slice(0, state.shown).forEach(wireCard);
+  if (state.view === 'map' && list.length) renderMap(list, trip);
+  else list.slice(0, state.shown).forEach(wireCard);
 }
 
 function seasonPill(r, month) {
@@ -985,6 +1004,125 @@ function wireCard(r) {
       $('[data-travellers]', card).innerHTML = travellersHtml(r);
     }),
   );
+}
+
+// ---------- map ----------
+// Leaflet (open source) and CARTO map tiles, loaded only when someone opens the map. The integrity
+// hashes are those of the official Leaflet 1.9.4 files, so a changed copy is refused.
+const VIEW_KEY = 'holidayscanner.view';
+const LEAFLET = {
+  css: { href: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', integrity: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=' },
+  js: { src: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js', integrity: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=' },
+};
+let leafletLoading = null;
+let mapInstance = null;
+
+function loadLeaflet() {
+  if (window.L?.map) return Promise.resolve(window.L);
+  leafletLoading ??= new Promise((ok, fail) => {
+    const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: LEAFLET.css.href, integrity: LEAFLET.css.integrity, crossOrigin: '' });
+    const js = Object.assign(document.createElement('script'), { src: LEAFLET.js.src, integrity: LEAFLET.js.integrity, crossOrigin: '' });
+    js.onload = () => (window.L?.map ? ok(window.L) : fail(new Error('no Leaflet')));
+    js.onerror = () => fail(new Error('Leaflet did not load'));
+    document.head.append(css, js);
+  }).catch((err) => {
+    leafletLoading = null; // try again next time, e.g. once back online
+    throw err;
+  });
+  return leafletLoading;
+}
+
+const isDark = () =>
+  document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+const scoreColor = (score) => (score >= 80 ? 'var(--good)' : score >= 65 ? 'var(--accent-2)' : 'var(--warn)');
+
+async function renderMap(list, trip) {
+  const box = $('#resultsMap');
+  let Lf;
+  try {
+    Lf = await loadLeaflet();
+  } catch {
+    if (box.isConnected) box.innerHTML = `<p class="map-msg">${esc(L('map.offline'))}</p>`;
+    return;
+  }
+  if (!box.isConnected) return; // the results changed while Leaflet loaded
+  mapInstance?.remove();
+  box.innerHTML = '';
+  const map = Lf.map(box, { scrollWheelZoom: false, worldCopyJump: true });
+  mapInstance = map;
+  // OpenStreetMap's own tiles (free with attribution); darkened with a CSS filter in dark mode.
+  box.classList.toggle('dark', isDark());
+  Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  }).addTo(map);
+
+  const pin = (html, cls = '') => Lf.divIcon({ className: 'pin-wrap', html: `<span class="pin ${cls}">${html}</span>`, iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] });
+  if (trip.home?.lat != null) {
+    Lf.marker([trip.home.lat, trip.home.lon], { icon: pin('🏠', 'home'), keyboard: false, title: L('map.home') }).addTo(map);
+  }
+  // Draw from the last result up, so the best ones end up on top.
+  [...list].reverse().forEach((r) => {
+    const rank = list.indexOf(r) + 1;
+    const color = scoreColor(r.score);
+    const popup = popupHtml(r, rank, trip);
+    if (r.multi) {
+      const line = r.stops.map((s) => [s.lat, s.lon]);
+      Lf.polyline(line, { color: getComputedStyle(document.documentElement).getPropertyValue('--accent-2').trim() || '#0d6e8f', weight: 3, opacity: 0.75, dashArray: '6 6' }).addTo(map).bindPopup(popup);
+      r.stops.forEach((s, si) => {
+        const m = Lf.marker([s.lat, s.lon], { icon: pin(si === 0 ? rank : '•', si === 0 ? '' : 'stop'), title: s.city, zIndexOffset: (100 - rank) * 1000 });
+        m.addTo(map).bindPopup(popup);
+        m.getElement()?.querySelector('.pin')?.style.setProperty('--c', color);
+      });
+    } else {
+      const m = Lf.marker([r.lat, r.lon], { icon: pin(rank), title: r.city, zIndexOffset: (100 - rank) * 1000 });
+      m.addTo(map).bindPopup(popup);
+      m.getElement()?.querySelector('.pin')?.style.setProperty('--c', color);
+    }
+  });
+  // Frame the best results around the #1 pick (within ~3,500 km), so they are readable at once;
+  // results further away are a zoom-out away.
+  const coords = (r) => (r.multi ? r.stops.map((s) => [s.lat, s.lon]) : [[r.lat, r.lon]]);
+  const [a] = coords(list[0]);
+  const km = ([la1, lo1], [la2, lo2]) => {
+    const rad = Math.PI / 180;
+    const h = Math.sin(((la2 - la1) * rad) / 2) ** 2 + Math.cos(la1 * rad) * Math.cos(la2 * rad) * Math.sin(((lo2 - lo1) * rad) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(h));
+  };
+  const top = list.slice(0, 15).flatMap(coords).filter((p) => km(a, p) <= 3500);
+  map.fitBounds(top, { padding: [30, 30], maxZoom: 7 });
+
+  // "Details" in a popup: back to the list, open that result.
+  map.on('popupopen', (e) => {
+    e.popup.getElement()?.querySelector('[data-goto]')?.addEventListener('click', (ev) => {
+      const id = ev.currentTarget.dataset.goto;
+      const index = list.findIndex((x) => x.id === id);
+      state.view = 'list';
+      store(VIEW_KEY, state.view);
+      state.shown = Math.max(state.shown, Math.ceil((index + 1) / PAGE) * PAGE);
+      renderResults();
+      const card = $(`#res-${CSS.escape(id)}`);
+      if (card) {
+        $('.expand', card).click();
+        card.scrollIntoView({ block: 'start' });
+      }
+    });
+  });
+}
+
+function popupHtml(r, rank, trip) {
+  const route = r.multi
+    ? `<ol class="pop-route">${r.stops.map((s) => `<li>${esc(s.city)} <span class="muted">· ${esc(L('sum.days', { n: s.days }))}</span></li>`).join('')}</ol>`
+    : '';
+  const wx = r.multi ? '' : r.weather ? `<div class="pop-wx">${weatherText(r.weather)}</div>` : '';
+  return `<div class="pop">
+    <div class="pop-rank">#${rank} · ${r.score} ${esc(L('res.match'))}</div>
+    <b class="pop-title">${esc(r.city)}</b>
+    <div class="muted">${esc(r.country)}</div>
+    ${wx}${route}
+    <div class="pop-price"><b>${money(r.perPerson)}</b> <span class="muted">${esc(L('kpi.pp'))}</span><br><span class="muted">${esc(L('kpi.total', { days: trip.days }))}: ${money(r.total)}</span></div>
+    <button type="button" class="ghost-btn" data-goto="${esc(r.id)}">${esc(L('map.details'))}</button>
+  </div>`;
 }
 
 // ---------- weather ----------

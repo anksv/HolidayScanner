@@ -436,6 +436,8 @@ export function search(req, today = new Date(), texts = null) {
       origin: input.origin.label,
       departureHub: nameOf(input.origin.city),
       toHubKm: input.origin.toHubKm ? round(input.origin.toHubKm) : 0,
+      // Where the trip starts (the traveller's rounded location, or the home city), for the map.
+      home: { lat: (input.origin.here ?? input.origin).lat, lon: (input.origin.here ?? input.origin).lon },
       adults: input.adults,
       children: input.childAges.length,
       style: input.style,
@@ -810,6 +812,8 @@ function buildMultiStop(route, env) {
     multi: true,
     stops: stops.map((s) => ({
       id: s.raw.id,
+      lat: s.raw.lat,
+      lon: s.raw.lon,
       city: s.dest.city,
       country: s.dest.country,
       days: s.days,

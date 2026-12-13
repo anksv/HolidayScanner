@@ -1,6 +1,6 @@
 // Offline support: the whole planner runs in the browser, so caching these files is enough for
 // the installed app to work without a connection. Bump VERSION whenever a file below changes.
-const VERSION = 'v9';
+const VERSION = 'v10';
 const CACHE = `holidayscanner-${VERSION}`;
 const FILES = [
   './',
