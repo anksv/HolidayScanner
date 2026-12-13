@@ -473,7 +473,8 @@ function originItems(query) {
   const here = state.location
     ? { value: 'HERE', label: L('loc.option', { city: nameOf(state.location.hub), country: nameOf(state.location.country) }).replace('📍 ', ''), icon: '📍' }
     : { value: 'LOCATE', label: L('s1.locate').replace('📍 ', ''), sub: L('combo.locateSub'), icon: '📍' };
-  return [here, ...found];
+  // Empty box: offer the location first. While typing, the matches come first so Enter picks one.
+  return fold(query) ? [...found, here] : [here, ...found];
 }
 
 function visitedItems(query) {

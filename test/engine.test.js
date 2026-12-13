@@ -226,3 +226,36 @@ test('every destination has German texts of the same shape', async () => {
     for (const c of d.country.split(' / ')) assert.ok(DE_NAMES[c], `${c}: no German name`);
   }
 });
+
+test('long trips also get multi-stop routes; short trips do not', () => {
+  const long = search({ ...base, dates: { mode: 'flexible', month: 5, days: 18 } }, TODAY);
+  const multi = long.results.filter((r) => r.multi);
+  assert.ok(multi.length >= 5, 'multi-stop routes offered');
+  assert.ok(long.results.slice(0, 5).some((r) => r.multi), 'a multi-stop route ranks near the top');
+  assert.ok(multi.some((r) => r.stops.length === 3), '3 stops from 15 days');
+  for (const r of multi) {
+    assert.equal(r.stops.reduce((s, x) => s + x.days, 0), 18, r.id);
+    assert.equal(r.stops.reduce((s, x) => s + x.nights, 0), long.trip.nights, r.id);
+    assert.equal(r.hops.length, r.stops.length - 1);
+    assert.equal(r.total, Object.values(r.breakdown).reduce((a, b) => a + b, 0));
+    assert.ok(r.hops.every((h) => h.km <= 900 && h.total > 0), r.id);
+  }
+  const twelve = search({ ...base, dates: { mode: 'flexible', month: 5, days: 12 } }, TODAY).results.filter((r) => r.multi);
+  assert.ok(twelve.length && twelve.every((r) => r.stops.length === 2));
+  assert.equal(search({ ...base, dates: { mode: 'flexible', month: 5, days: 7 } }, TODAY).results.filter((r) => r.multi).length, 0);
+});
+
+test('multi-stop routes respect visited places and regions', () => {
+  const { results } = search({ ...base, regions: ['europe'], visited: ['Greece', 'Spain'], dates: { mode: 'flexible', month: 9, days: 16 } }, TODAY);
+  const stops = results.filter((r) => r.multi).flatMap((r) => r.stops);
+  assert.ok(stops.length);
+  assert.ok(stops.every((s) => !/Greece|Spain/.test(s.country)), 'no visited country in any stop');
+});
+
+test('a multi-stop trip is priced close to a single stay of the same length', () => {
+  const { results } = search({ ...base, dates: { mode: 'flexible', month: 5, days: 18 } }, TODAY);
+  const r = results.find((x) => x.multi);
+  const single = results.find((x) => x.id === r.stops[0].id);
+  // Same length, so the extra is roughly the transfers; never wildly different.
+  assert.ok(single && Math.abs(r.total - single.total) / single.total < 0.6);
+});

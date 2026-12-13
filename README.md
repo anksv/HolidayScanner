@@ -76,15 +76,19 @@ npm run preview  # serves dist/ on http://localhost:4322
 ## What it does
 
 1. **Where you are now.** Every travel cost starts from here. The home city is guessed from the
-   device's time zone (no permission needed); **📍 Use my location** uses the phone's or browser's
+   device's time zone (no permission needed). Type to search: a city, a country (English or German)
+   or an airport code — **BER** finds *Berlin, Germany*, **germ** lists every German city.
+   **📍 Use my location** (top of the list, or the button) uses the phone's or browser's
    location instead. Flights then leave from the nearest hub, and the trip to that airport (train,
    bus or car) is added to the price and the journey time. Coordinates are rounded to about 1 km
    and never leave the device.
 2. **When and who.** Exact dates or a flexible month plus a number of days; adults; children with
    their ages.
 3. **What you like.**
-   - Places you have already visited (cities or countries). These are **never suggested**. You can
-     also choose to see places *like* them or something *different*.
+   - Places you have already visited (cities or countries), with the same type-to-search list:
+     **BER** offers Berlin and Bergen, **ital** offers Italy as a whole country. These are **never
+     suggested**, not even as one stop of a longer trip. You can also choose to see places *like*
+     them or something *different*.
    - Where in the world (Europe, Asia, Middle East, Africa, the Americas, Australia & Pacific).
    - Kind of place: beaches, mountains, city break, islands, lakes, countryside, desert.
    - Interests: museums, nightlife, monuments, famous places only, hidden gems, food, shopping,
@@ -104,6 +108,23 @@ npm run preview  # serves dist/ on http://localhost:4322
    - links to live flight, train, hotel and tour searches for your dates and party.
 
    Sort by best match, lowest total, lowest per person, shortest journey or driest weather.
+
+## Multi-stop trips
+
+Few people spend two or three weeks in one place, so longer holidays also get **routes**:
+
+| Trip length | What is suggested |
+| --- | --- |
+| up to 9 days | one destination |
+| 10–14 days | one destination, or **2 stops** |
+| 15 days or more | one destination, **2 or 3 stops** |
+
+Stops are destinations that each match on their own and lie within about 900 km of each other.
+Each hop is priced as a train or bus, a ferry for islands, or a short flight, with its time. The
+route starts at the stop nearest home: fly into the first stop and home from the last. Days are
+split evenly (18 days, 3 stops → 6 + 6 + 6), and each stop is priced for its own days, season and
+weather. More than one country earns a small bonus; single-place stays of 14+ days rank a little
+lower. Each place appears in at most two routes, so the list stays varied.
 
 ## Weather
 
