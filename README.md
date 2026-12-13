@@ -111,20 +111,26 @@ npm run preview  # serves dist/ on http://localhost:4322
 
 ## Multi-stop trips
 
-Few people spend two or three weeks in one place, so longer holidays also get **routes**:
+Few people spend two or three weeks in one place. Under the number of days, **How many places?**
+lets the traveller choose:
 
-| Trip length | What is suggested |
-| --- | --- |
-| up to 9 days | one destination |
-| 10–14 days | one destination, or **2 stops** |
-| 15 days or more | one destination, **2 or 3 stops** |
+| Choice | Results | Needs |
+| --- | --- | --- |
+| **✨ Best mix** (default) | single places; from 10 days also 2-stop, from 15 days 3-stop routes | any length |
+| **1 stop** | one country or one big region for the whole trip (no penalty for a long stay) | any length |
+| **2 stops** | 2 countries, or 2 big areas of one country | 8 days |
+| **3 stops** | 3 places | 12 days |
+| **4 stops** | 4 places | 16 days |
+
+A stop needs about 4 days, so options the trip is too short for are greyed out, and the hint says
+how the days split ("3 places, about 6 days each").
 
 Stops are destinations that each match on their own and lie within about 900 km of each other.
 Each hop is priced as a train or bus, a ferry for islands, or a short flight, with its time. The
 route starts at the stop nearest home: fly into the first stop and home from the last. Days are
 split evenly (18 days, 3 stops → 6 + 6 + 6), and each stop is priced for its own days, season and
 weather. More than one country earns a small bonus; single-place stays of 14+ days rank a little
-lower. Each place appears in at most two routes, so the list stays varied.
+lower in Best mix. Each place appears in at most two routes, so the list stays varied.
 
 ## Weather
 

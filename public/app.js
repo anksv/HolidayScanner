@@ -30,7 +30,7 @@ const EXCURSION_SHARE = { adult: 1, teen: 1, child: 0.5, infant: 0 };
 
 // Used until live rates load, and offline. Roughly the ECB rates of December 2026.
 const FALLBACK_RATES = { EUR: 1, USD: 1.09, INR: 100, date: null, live: false };
-const state = { lang: 'en', texts: null, hint: null, lastReq: null, currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
+const state = { stops: 'any', lang: 'en', texts: null, hint: null, lastReq: null, currency: 'EUR', rates: { ...FALLBACK_RATES }, adults: 2, childAges: [], visited: [], location: null, data: null, shown: PAGE, sort: 'match', withinBudget: false };
 // ---------- language ----------
 // English and German. Page and engine text come from src/i18n.js; German destination texts
 // (src/data/de-places.js, ~90 KB) load only when German is picked.
@@ -373,7 +373,41 @@ function syncDates() {
       ? L('s1.length', { days, nights: days - 1 })
       : L('s1.badDates')
     : L('s1.lengthMonth', { days, nights: days - 1, month: monthOf(Number(checked('month')[0])) });
+  renderStops();
   updateSummary();
+}
+
+// ---------- how many places ----------
+// Best mix, or 1-4 stops. A stop needs about 4 days, so longer trips unlock more stops.
+const DAYS_PER_STOP = 4;
+const STOP_CHOICES = ['any', '1', '2', '3', '4'];
+
+function renderStops() {
+  const days = tripDays();
+  let current = state.stops ?? 'any';
+  if (current !== 'any' && days && days < Number(current) * DAYS_PER_STOP) current = 'any';
+  state.stops = current;
+  $('#stops').innerHTML = STOP_CHOICES.map((v) => {
+    const n = Number(v);
+    const off = v !== 'any' && n > 1 && days < n * DAYS_PER_STOP;
+    const label = v === 'any' ? L('stops.any') : n === 1 ? L('stops.1') : L('stops.n', { n });
+    const title = off ? ` title="${esc(L('stops.needs', { days: n * DAYS_PER_STOP }))}"` : '';
+    return `<label${off ? ' class="off"' : ''}${title}><input type="radio" name="stops" value="${v}" ${v === current ? 'checked' : ''} ${off ? 'disabled' : ''}/> ${esc(label)}</label>`;
+  }).join('');
+  const n = Number(current);
+  $('#stopsHint').textContent =
+    current === 'any'
+      ? L('stops.hint.any')
+      : n === 1
+        ? L('stops.hint.1', { days })
+        : L('stops.hint.n', { n, each: Math.round(days / n) });
+  $$('input[name=stops]').forEach((r) =>
+    r.addEventListener('change', () => {
+      state.stops = r.value;
+      renderStops();
+      updateSummary();
+    }),
+  );
 }
 
 // ---------- type-to-search dropdowns ----------
@@ -536,7 +570,8 @@ function updateSummary() {
   const who = L(state.adults > 1 ? 'sum.adults' : 'sum.adults1', { n: state.adults }) + (kids ? `, ${L(kids > 1 ? 'sum.children' : 'sum.child1', { n: kids })}` : '');
   const origin = $('#origin').value === 'HERE' ? L('sum.yourLocation') : nameOf(ORIGINS.find((o) => o.id === $('#origin').value)?.city ?? '');
   const days = tripDays();
-  $('#summaryLine').textContent = `${days ? `${L('sum.days', { n: days })} · ` : ''}${who} · ${L('sum.from', { place: origin })}`;
+  const stops = state.stops && state.stops !== 'any' ? ` · ${L(state.stops === '1' ? 'sum.stops1' : 'sum.stops', { n: state.stops })}` : '';
+  $('#summaryLine').textContent = `${days ? `${L('sum.days', { n: days })} · ` : ''}${who}${stops} · ${L('sum.from', { place: origin })}`;
 }
 
 function collect() {
@@ -557,6 +592,7 @@ function collect() {
     interests: checked('interest'),
     style: checked('style')[0],
     transport: checked('transport')[0],
+    stops: state.stops === 'any' ? 'any' : Number(state.stops),
     // The engine works in EUR, whatever currency the page shows.
     maxBudgetPerPerson: $('#maxBudget').value ? Math.round(toEur(Number($('#maxBudget').value))) : null,
     limit: 60,
@@ -595,6 +631,7 @@ function restore() {
   set('visitedMode', req.visitedMode);
   set('style', req.style);
   set('transport', req.transport);
+  if (req.stops) state.stops = String(req.stops);
   (req.regions ?? []).forEach((v) => set('region', v));
   (req.landscapes ?? []).forEach((v) => set('landscape', v));
   (req.interests ?? []).forEach((v) => set('interest', v));

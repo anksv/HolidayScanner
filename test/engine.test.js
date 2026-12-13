@@ -259,3 +259,19 @@ test('a multi-stop trip is priced close to a single stay of the same length', ()
   // Same length, so the extra is roughly the transfers; never wildly different.
   assert.ok(single && Math.abs(r.total - single.total) / single.total < 0.6);
 });
+
+test('the traveller can choose 1 to 4 stops', () => {
+  const run = (stops, days = 18) => search({ ...base, stops, dates: { mode: 'flexible', month: 5, days } }, TODAY);
+  const one = run(1).results;
+  assert.ok(one.length && one.every((r) => !r.multi), '1 stop: single places only');
+  for (const n of [2, 3, 4]) {
+    const { results } = run(n);
+    assert.ok(results.length >= 3, `${n} stops: routes found`);
+    assert.ok(results.every((r) => r.multi && r.stops.length === n), `${n} stops: only ${n}-stop routes`);
+  }
+  // Chosen one place for 18 days: no penalty for the long stay.
+  const mix = run('any').results.find((r) => r.id === one[0].id);
+  assert.ok(!mix || one[0].score >= mix.score);
+  assert.throws(() => run(3, 9), (e) => e instanceof InputError && e.key === 'err.stops');
+  assert.ok(run(2, 8).results.length, '2 stops work from 8 days');
+});

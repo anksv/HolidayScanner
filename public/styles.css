@@ -447,6 +447,13 @@ body {
   font-size: 15px;
   transition: background 0.15s;
 }
+.segmented label.off {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.segmented.stops label {
+  padding-inline: 10px;
+}
 .segmented.small {
   font-size: 14px;
 }

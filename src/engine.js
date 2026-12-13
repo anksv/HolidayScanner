@@ -381,6 +381,8 @@ function validate(req) {
     visited: (Array.isArray(req.visited) ? req.visited : []).map((v) => String(v)).filter((v) => v.trim()),
     visitedMode: req.visitedMode === 'similar' ? 'similar' : 'different',
     limit: Math.min(100, Math.max(1, Math.round(Number(req.limit) || MAX_RESULTS))),
+    // How many places to visit: 1–4, or 'any' for the best mix for the trip length.
+    stops: [1, 2, 3, 4].includes(Number(req.stops)) ? Number(req.stops) : 'any',
     regions: Array.isArray(req.regions) ? req.regions.filter((r) => REGIONS.some((x) => x.id === r)) : [],
   };
 }
@@ -392,6 +394,9 @@ export function search(req, today = new Date(), texts = null) {
   TEXTS = LANG === 'en' ? null : texts;
   const input = validate(req);
   const trip = resolveTrip(req.dates, today);
+  if (input.stops !== 'any' && trip.days < input.stops * MIN_DAYS_PER_STOP) {
+    throw new InputError('err.stops', { n: input.stops, days: input.stops * MIN_DAYS_PER_STOP });
+  }
   const travellers = expandTravellers(input.adults, input.childAges);
   const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
   const daysAhead = Math.round((trip.start.getTime() - todayUtc) / DAY_MS);
@@ -416,7 +421,9 @@ export function search(req, today = new Date(), texts = null) {
     singles.push({ raw, dest, km, ...evaluate(raw, dest, km, env, trip.days, trip.nights, true) });
   }
 
-  const results = [...singles.map((x) => x.result), ...multiStopTrips(singles, env)];
+  const n = input.stops;
+  const sizes = n === 'any' ? [trip.days >= MULTI_STOP_MIN_DAYS ? 2 : 0, trip.days >= THREE_STOP_MIN_DAYS ? 3 : 0].filter(Boolean) : n > 1 ? [n] : [];
+  const results = [...(n === 'any' || n === 1 ? singles.map((x) => x.result) : []), ...multiStopTrips(singles, env, sizes)];
   results.sort((a, b) => b.score - a.score || a.total - b.total);
   return {
     trip: {
@@ -538,8 +545,9 @@ function evaluate(raw, dest, km, env, stopDays, stopNights, scoreBudget) {
     if (oneWayHours > 7 && trip.days < 7) score -= 15;
     else if (oneWayHours > 10 && trip.days < 10) score -= 8;
     // Few people want to spend two weeks or more in one place: multi-stop trips get the edge.
-    if (scoreBudget && trip.days >= 21) score -= 12;
-    else if (scoreBudget && trip.days >= 14) score -= 8;
+    // (Not when the traveller asked for one place: then a long stay is the point.)
+    if (scoreBudget && input.stops === 'any' && trip.days >= 21) score -= 12;
+    else if (scoreBudget && input.stops === 'any' && trip.days >= 14) score -= 8;
     let overBudget = false;
     if (!scoreBudget) score += 5;
     else if (input.maxBudget) {
@@ -655,10 +663,10 @@ const MULTI_STOP_MIN_DAYS = 10;
 const THREE_STOP_MIN_DAYS = 15;
 const MAX_HOP_KM = 900;
 const MAX_MULTI_STOP_RESULTS = 25;
+const MIN_DAYS_PER_STOP = 4;
 
-function multiStopTrips(singles, env) {
-  const { trip } = env;
-  if (trip.days < MULTI_STOP_MIN_DAYS) return [];
+function multiStopTrips(singles, env, sizes) {
+  if (!sizes.length) return [];
   // Only places that are good on their own make a good stop.
   const pool = [...singles].sort((a, b) => b.rawScore - a.rawScore).slice(0, 60);
   const near = (a, b) => a.raw.id !== b.raw.id && distanceKm(a.raw, b.raw) <= MAX_HOP_KM;
@@ -667,15 +675,16 @@ function multiStopTrips(singles, env) {
     const key = stops.map((s) => s.raw.id).sort().join('+');
     if (!routes.has(key)) routes.set(key, stops);
   };
-  for (const a of pool.slice(0, 30)) {
-    const partners = pool.filter((b) => near(a, b)).slice(0, 4);
-    for (const b of partners) {
-      add([a, b]);
-      if (trip.days >= THREE_STOP_MIN_DAYS) {
-        for (const c of pool.filter((x) => x !== a && near(b, x) && distanceKm(a.raw, x.raw) <= MAX_HOP_KM * 1.5).slice(0, 3)) add([a, b, c]);
-      }
-    }
-  }
+  // Grow chains stop by stop: each next stop is near the last one and not too far from the first,
+  // trying the few best-scoring neighbours at each step.
+  const grow = (chain, size) => {
+    if (chain.length === size) return add(chain);
+    const next = pool
+      .filter((x) => !chain.includes(x) && near(chain.at(-1), x) && distanceKm(chain[0].raw, x.raw) <= MAX_HOP_KM * 1.6)
+      .slice(0, chain.length === 1 ? 4 : 3);
+    for (const x of next) grow([...chain, x], size);
+  };
+  for (const size of sizes) for (const a of pool.slice(0, 30)) grow([a], size);
   const out = [...routes.values()].map((stops) => buildMultiStop(order(stops, env.input.origin), env));
   out.sort((a, b) => b.score - a.score);
   // Many routes share a favourite stop: let each place appear in at most two of them, for variety.
